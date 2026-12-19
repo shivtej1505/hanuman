@@ -1,0 +1,156 @@
+import argparse
+import os
+import sys
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
+
+from hanuman import __version__, config
+from hanuman.checks import ALL_CHECKS
+from hanuman.checks.base import SEVERITIES, Result, error_code, is_access_denied
+from hanuman.report import render
+from hanuman.session import Context, pick_profile, pick_region
+
+
+def probe_checks(ctx, checks):
+    """Split checks into runnable ones and skipped results (missing permission or other probe error)."""
+    runnable, skipped = [], []
+    for check in checks:
+        try:
+            check.probe(ctx)
+            runnable.append(check)
+        except ClientError as err:
+            if is_access_denied(err):
+                skipped.append(Result(check, "skipped", [], message=f"missing permission: {check.permission}"))
+            else:
+                skipped.append(Result(check, "error", [], message=f"{error_code(err)}: {err}"))
+        except BotoCoreError as err:
+            skipped.append(Result(check, "error", [], message=str(err)))
+    return runnable, skipped
+
+
+def run_checks(ctx, checks):
+    results = []
+    for i, check in enumerate(checks, 1):
+        print(f"  [{i:>2}/{len(checks)}] {check.title} ... ", end="", flush=True)
+        try:
+            found, scanned = check.run(ctx, check.settings)
+            findings = [f for f in found if f.key not in check.allow]
+            accepted = [f for f in found if f.key in check.allow]
+            results.append(Result(check, "failed" if findings else "passed", findings, scanned, accepted=accepted))
+            note = f" ({len(accepted)} accepted)" if accepted else ""
+            print((f"{len(findings)} finding(s)" if findings else "ok") + note)
+        except (ClientError, BotoCoreError) as err:
+            results.append(Result(check, "error", [], message=str(err)))
+            print("error")
+    return results
+
+
+def open_in_browser(path):
+    """Best effort: only when a desktop session is likely, and never fail the run."""
+    has_desktop = (sys.platform == "darwin" and not os.environ.get("SSH_CONNECTION")) or (
+        sys.platform.startswith("linux") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    )
+    if not has_desktop:
+        return
+    try:
+        webbrowser.open(path.as_uri())
+    except Exception:
+        pass
+
+
+def scan(config_path=None):
+    try:
+        policy = config.load(config_path)
+    except config.ConfigError as err:
+        print(f"Policy error: {err}", file=sys.stderr)
+        return 2
+    checks = config.configure(ALL_CHECKS, policy.checks)
+    enabled = [c for c in checks if c.enabled]
+    disabled = [Result(c, "disabled", [], message="disabled in policy") for c in checks if not c.enabled]
+    policy_label = f"{policy.file} ({config.summarize(policy)})" if policy.file else "built-in defaults"
+
+    profile = pick_profile()
+    session = boto3.Session(profile_name=profile)
+    region = pick_region(session)
+    try:
+        identity = session.client("sts", region_name=region).get_caller_identity()
+    except (ClientError, BotoCoreError) as err:
+        print(f"\nCould not authenticate with profile '{profile or 'default'}': {err}", file=sys.stderr)
+        print("If this is an SSO profile, run: aws sso login --profile <profile>", file=sys.stderr)
+        return 1
+
+    ctx = Context(session, region, identity["Account"], profile)
+    ctx.policy = policy_label
+    ctx.report_settings = policy.report
+    print(f"\nProfile:  {profile or '(default credentials)'}")
+    print(f"Account:  {ctx.account_id}")
+    print(f"Identity: {identity['Arn']}")
+    print(f"Region:   {region}")
+    print(f"Policy:   {policy_label}\n")
+
+    print("Checking permissions ...")
+    runnable, skipped = probe_checks(ctx, enabled)
+    if skipped:
+        print(f"{len(skipped)} check(s) will be skipped, continuing with {len(runnable)}:")
+        for result in skipped:
+            print(f"  - {result.check.title} ({result.message})")
+    if not runnable:
+        print("\nNo checks can run with these credentials. Try another profile.", file=sys.stderr)
+        return 1
+
+    print("\nRunning checks ...")
+    results = run_checks(ctx, runnable) + skipped + disabled
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = Path(f"hanuman-report-{ctx.account_id}-{region}-{stamp}.html").resolve()
+    path.write_text(render(ctx, identity["Arn"], results), encoding="utf-8")
+
+    findings = [(r.check.severity, f) for r in results for f in r.findings]
+    counts = ", ".join(f"{sum(1 for s, _ in findings if s == sev)} {sev.lower()}" for sev in SEVERITIES)
+    print(f"\n{len(findings)} finding(s): {counts}")
+    print(f"Report: {path.as_uri()}")
+    open_in_browser(path)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="hanuman",
+        description="Read-only scan of one AWS account and region for common security issues. "
+        "Writes an HTML report with suggested fixes to the current directory.",
+    )
+    parser.add_argument("--version", action="version", version=f"hanuman {__version__}")
+    parser.add_argument(
+        "--config", metavar="PATH", help=f"policy file to use (default: ./{config.USER_FILE} if it exists)"
+    )
+    parser.add_argument(
+        "--copy-config",
+        action="store_true",
+        help=f"write ./{config.USER_FILE} with every check and setting (all commented out) for you to edit, then exit",
+    )
+    args = parser.parse_args(argv)
+    if args.copy_config:
+        try:
+            path = config.copy_config()
+        except config.ConfigError as err:
+            print(err, file=sys.stderr)
+            return 1
+        print(f"Wrote {path}")
+        print("Uncomment and edit the settings you want to change; the rest keep their built-in defaults.")
+        return 0
+    try:
+        return scan(args.config)
+    except KeyboardInterrupt:
+        print("\nCancelled.", file=sys.stderr)
+        return 130
+    except BotoCoreError as err:
+        print(f"\nError: {err}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

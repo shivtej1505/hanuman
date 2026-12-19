@@ -1,0 +1,124 @@
+# hanuman policy: every check with its severity and settings.
+#
+# Options for every check:
+#   enabled  = true | false                          turn the check on or off
+#   severity = "Critical" | "High" | "Medium" | "Low"
+#   allow    = ["resource-id", ...]                  accepted exceptions: reported as "accepted", not failed
+#                                                    (bucket name, user name, sg-..., i-..., ami-..., snapshot or DB id)
+# Some checks have extra settings, listed under them.
+
+# ---------------------------------------------------------------- Report
+
+[report]
+owner_tags = ["owner", "team", "created-by", "createdby"]   # first tag found (any case) fills the Owner column
+iac_tags = ["managed-by", "managedby"]                       # shown as "managed by <value>" (CloudFormation is detected automatically)
+
+# ---------------------------------------------------------------- IAM
+
+[checks.iam-root-access-keys]                # Root account has access keys
+enabled = true
+severity = "Critical"
+allow = []
+
+[checks.iam-root-mfa]                        # Root account without MFA
+enabled = true
+severity = "Critical"
+allow = []
+
+[checks.iam-root-used]                       # Root account used recently
+enabled = true
+severity = "Medium"
+allow = []
+max_age_days = 90                            # flag root use within this many days
+
+[checks.iam-user-mfa]                        # Console users without MFA
+enabled = true
+severity = "High"
+allow = []
+
+[checks.iam-old-access-keys]                 # Access keys older than N days
+enabled = true
+severity = "Medium"
+allow = []
+max_age_days = 90
+
+[checks.iam-unused-credentials]              # Passwords / access keys unused for N days
+enabled = true
+severity = "Low"
+allow = []
+max_age_days = 90
+
+[checks.iam-admin-users]                     # Users with AdministratorAccess attached directly
+enabled = true
+severity = "Medium"
+allow = []
+
+# ---------------------------------------------------------------- S3
+
+[checks.s3-account-block-public-access]      # Account-level S3 Block Public Access disabled
+enabled = true
+severity = "Medium"
+allow = []
+
+[checks.s3-public-buckets]                   # S3 bucket public via ACL or policy
+enabled = true
+severity = "Critical"
+allow = []
+
+# ---------------------------------------------------------------- EC2
+
+[checks.ec2-open-security-groups]            # Security group open to the internet on SSH, RDP or all ports
+enabled = true
+severity = "High"
+allow = []
+ports = [22, 3389]                           # rules covering all ports are always flagged
+
+[checks.ec2-open-db-ports]                   # Security group open to the internet on database ports
+enabled = true
+severity = "High"
+allow = []
+ports = [1433, 1521, 3306, 5432, 6379, 9200, 27017]
+
+[checks.ec2-public-ebs-snapshots]            # Public EBS snapshots
+enabled = true
+severity = "High"
+allow = []
+
+[checks.ec2-public-amis]                     # Public AMIs
+enabled = true
+severity = "Medium"
+allow = []
+
+[checks.ec2-imdsv2]                          # EC2 instance doesn't require IMDSv2
+enabled = true
+severity = "High"
+allow = []
+
+# ---------------------------------------------------------------- RDS
+
+[checks.rds-public-instances]                # RDS instance publicly accessible
+enabled = true
+severity = "High"
+allow = []
+
+[checks.rds-unencrypted-storage]             # RDS storage not encrypted
+enabled = true
+severity = "Medium"
+allow = []
+
+[checks.rds-public-snapshots]                # Public RDS snapshots
+enabled = true
+severity = "High"
+allow = []
+
+# ---------------------------------------------------------------- Logging and detection
+
+[checks.cloudtrail-enabled]                  # CloudTrail not enabled or not multi-region
+enabled = true
+severity = "Medium"
+allow = []
+
+[checks.guardduty-enabled]                   # GuardDuty not enabled
+enabled = true
+severity = "Low"
+allow = []

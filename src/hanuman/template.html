@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS health report - $account / $region</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5f6779; --line: #e3e6ec; --code-bg: #f1f3f6;
+    --fail-text: #b42318; --pass-text: #1f7a35; --error-text: #8a6d00;
+    --good-bg: #e6f4ea; --good-fg: #1f6b30; --warn-bg: #fff4d6; --warn-fg: #7a5a00; --bad-bg: #fdecea; --bad-fg: #a61b12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1b1f27; --text: #e6e8ee; --muted: #9aa2b4; --line: #2c3240; --code-bg: #232835;
+      --fail-text: #f97066; --pass-text: #69db7c; --error-text: #f2c94c;
+      --good-bg: #183223; --good-fg: #8ce99a; --warn-bg: #3a3016; --warn-fg: #ffd866; --bad-bg: #3d1d1b; --bad-fg: #ffa8a0;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 40px 24px 56px; }
+  h1 { font-size: 24px; margin: 0 0 20px; }
+  h2 { font-size: 17px; margin: 36px 0 12px; }
+  a { color: inherit; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .muted { color: var(--muted); }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .sev { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+
+  .summary { display: flex; flex-wrap: wrap; gap: 24px 48px; padding: 24px 28px; align-items: flex-start; }
+  .verdict { flex: 1 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; border-radius: 999px;
+          padding: 6px 14px 6px 10px; font-weight: 650; font-size: 15px; letter-spacing: .02em; text-transform: uppercase; }
+  .pill.good { background: var(--good-bg); color: var(--good-fg); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  .headline { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.35; }
+  .ran { font-size: 14px; font-weight: 600; margin-top: 8px; }
+  .bar { display: flex; gap: 2px; height: 10px; border-radius: 4px; overflow: hidden; }
+  .legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); }
+  .legend li { display: flex; align-items: center; gap: 6px; }
+  dl.overview { flex: 0 1 380px; min-width: 0; margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 20px; font-size: 14px; }
+  dl.overview dt { color: var(--muted); }
+  dl.overview dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+  .tile { padding: 14px 18px; }
+  .tile .lbl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .tile .n { font-size: 28px; font-weight: 650; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; border-bottom: 1px solid var(--line); padding: 10px 14px; }
+  td { border-bottom: 1px solid var(--line); padding: 10px 14px; vertical-align: top; }
+  table.checks tr:last-child td { border-bottom: 0; }
+  .num { text-align: right; white-space: nowrap; }
+  table.checks a { font-weight: 650; color: var(--fail-text); }
+  .status { font-weight: 500; white-space: nowrap; }
+  .st-failed { color: var(--fail-text); }
+  .st-passed { color: var(--pass-text); }
+  .st-skipped { color: var(--muted); }
+  .st-error { color: var(--error-text); }
+  .msg { color: var(--muted); font-size: 12px; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px;
+          margin-bottom: 16px; scroll-margin-top: 16px; }
+  .card:target { box-shadow: 0 0 0 2px var(--fail-text); }
+  .card header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .card h3 { margin: 0; font-size: 16px; flex: 1 1 200px; min-width: 0; }
+  .card .meta { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .card table { margin: 12px 0; }
+  .card td, .card th { padding: 8px 10px; }
+  td.res { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; white-space: nowrap; }
+  .fix h4 { margin: 8px 0 4px; font-size: 13px; color: var(--muted); font-weight: 500; }
+  .fix p { margin: 0 0 8px; }
+  pre { background: var(--code-bg); border-radius: 6px; padding: 10px 12px; margin: 0; white-space: pre-wrap; word-break: break-all; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  ul.plain { list-style: none; padding: 0; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  ul.plain li { padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  ul.plain li:last-child { border-bottom: 0; }
+  tr.accepted td { color: var(--muted); }
+  .st-disabled { color: var(--muted); }
+  .ok-all { color: var(--pass-text); font-weight: 500; }
+  .title-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  .title-row h1 { margin: 0; }
+  .copy { font: 500 12px/1 inherit; font-family: inherit; color: var(--text); background: var(--panel);
+          border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; cursor: pointer; white-space: nowrap; }
+  .copy:hover { border-color: var(--muted); }
+  .cmd { position: relative; }
+  .cmd .copy { position: absolute; top: 6px; right: 6px; }
+  .cmd pre { padding-right: 72px; }
+  @media print { .copy { display: none; } }
+  footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  @media (max-width: 640px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .checks-wrap { overflow-x: auto; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="title-row"><h1>AWS health report</h1>$copy_markdown</div>
+  <textarea id="markdown" hidden readonly>$markdown</textarea>
+
+  <section class="summary panel">
+    <div class="verdict">
+      <span class="pill $verdict_cls">$verdict_icon $verdict_label</span>
+      <p class="headline">$headline</p>
+      $outcome
+    </div>
+    <dl class="overview">
+      <dt>Account</dt><dd>$account</dd>
+      <dt>Region</dt><dd>$region</dd>
+      <dt>Profile</dt><dd>$profile</dd>
+      <dt>Policy</dt><dd title="$policy">$policy</dd>
+      <dt>Identity</dt><dd title="$identity_full">$identity</dd>
+      <dt>Generated</dt><dd>$generated</dd>
+    </dl>
+  </section>
+
+  <div class="tiles">$tiles</div>
+
+  <h2>All checks</h2>
+  <div class="panel checks-wrap">$checks_table</div>
+
+  <h2>Findings</h2>
+  $findings
+
+  $warnings
+
+  <footer>Generated by hanuman v$version &middot; <a href="$repo_url">$repo_url</a></footer>
+</main>
+<script>
+  function copied(btn) {
+    var label = btn.textContent;
+    btn.textContent = "Copied";
+    setTimeout(function () { btn.textContent = label; }, 1500);
+  }
+  function fallbackCopy(text, btn) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+    copied(btn);
+  }
+  document.addEventListener("click", function (event) {
+    var btn = event.target.closest("[data-copy]");
+    if (!btn) return;
+    var src = document.getElementById(btn.dataset.copy);
+    var text = src.tagName === "TEXTAREA" ? src.value : src.textContent;
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { copied(btn); }, function () { fallbackCopy(text, btn); });
+    } else {
+      fallbackCopy(text, btn);
+    }
+  });
+</script>
+</body>
+</html>

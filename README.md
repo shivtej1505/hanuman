@@ -31,32 +31,6 @@ Requirements: Python 3.11+ and AWS credentials on your machine (any profile the 
 
 ![hanuman report: health verdict, check outcomes, findings by severity and the list of checks](https://raw.githubusercontent.com/shivtej1505/hanuman/main/docs/report.png)
 
-## What it checks
-
-| Service    | Check                                                          | Severity |
-|------------|----------------------------------------------------------------|----------|
-| IAM        | Root account has access keys                                   | Critical |
-| IAM        | Root account without MFA                                       | Critical |
-| S3         | S3 bucket public via ACL or bucket policy                      | Critical |
-| IAM        | Console users without MFA                                      | High     |
-| EC2        | Security group open to the internet on database ports (MySQL, PostgreSQL, SQL Server, Oracle, Redis, MongoDB, Elasticsearch) | High |
-| EC2        | EC2 instance doesn't require IMDSv2                            | High     |
-| EC2        | Security group open to the internet on SSH (22), RDP (3389) or all ports | High |
-| EC2        | Public EBS snapshots                                           | High     |
-| RDS        | RDS instance publicly accessible                               | High     |
-| RDS        | Public RDS snapshots (instance and cluster)                    | High     |
-| IAM        | Root account used in the last 90 days                          | Medium   |
-| IAM        | Access keys older than 90 days                                 | Medium   |
-| IAM        | Users with AdministratorAccess attached directly               | Medium   |
-| S3         | Account-level S3 Block Public Access disabled                  | Medium   |
-| EC2        | Public AMIs                                                    | Medium   |
-| RDS        | RDS storage not encrypted                                      | Medium   |
-| CloudTrail | CloudTrail not enabled or not multi-region                     | Medium   |
-| IAM        | Credentials (password or access key) unused for 90+ days       | Low      |
-| GuardDuty  | GuardDuty not enabled                                          | Low      |
-
-IAM and S3 checks cover the whole account. EC2, RDS, CloudTrail and GuardDuty checks cover the selected region.
-
 ## Why use this?
 
 - **One command, no setup:** no config files, no agents, no SaaS account to sign up for.
@@ -68,6 +42,17 @@ IAM and S3 checks cover the whole account. EC2, RDS, CloudTrail and GuardDuty ch
   fix the issue in your Terraform/CDK/CloudFormation code first, and only fall back to CLI commands with your OK.
 - **Fixes, not just findings:** every finding comes with a suggested fix and a ready-to-paste `aws` CLI command for that exact resource.
 - **No bloat:** one dependency (boto3), about 1,700 lines of code, a single self-contained HTML report.
+
+## What it checks
+
+- IAM: 7 checks
+- S3: 2 checks
+- EC2: 5 checks
+- RDS: 3 checks
+- CloudTrail: 1 check
+- GuardDuty: 1 check
+
+[View details](https://github.com/shivtej1505/hanuman/blob/main/src/hanuman/default.toml)
 
 ## Permissions
 

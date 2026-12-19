@@ -5,3 +5,4 @@ hanuman-report-*.html
 .pytest_cache/
 hanuman.toml
 plan.md
+dist/

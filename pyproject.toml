@@ -3,19 +3,42 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hanuman"
-version = "0.1.0"
-description = "Small read-only CLI that scans an AWS account for common security issues and writes an HTML report."
+name = "hanuman-cli"
+dynamic = ["version"]
+description = "Read-only AWS security scanner: one command, an HTML health report with suggested fixes."
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "shivtej1505" }]
 requires-python = ">=3.11"
 dependencies = ["boto3>=1.28"]
+keywords = ["aws", "security", "scanner", "s3", "iam", "cloud-security", "misconfiguration", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/shivtej1505/hanuman"
+Issues = "https://github.com/shivtej1505/hanuman/issues"
 
 [project.optional-dependencies]
 dev = ["pytest", "moto[all]>=5"]
 
 [project.scripts]
 hanuman = "hanuman.cli:main"
+hanuman-cli = "hanuman.cli:main"
+
+[tool.hatch.version]
+path = "src/hanuman/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hanuman"]

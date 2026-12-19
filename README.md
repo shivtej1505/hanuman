@@ -1,35 +1,35 @@
 # hanuman
 
-![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) ![Read-only](https://img.shields.io/badge/AWS-read--only-success) [![Downloads](https://static.pepy.tech/badge/hanuman)](https://pepy.tech/projects/hanuman)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) ![Read-only](https://img.shields.io/badge/AWS-read--only-success) [![PyPI](https://img.shields.io/pypi/v/hanuman-cli)](https://pypi.org/project/hanuman-cli/) [![Downloads](https://static.pepy.tech/badge/hanuman-cli)](https://pepy.tech/projects/hanuman-cli)
 
 A lightweight AWS security scanner: one command checks your AWS account for common misconfigurations
 (public S3 buckets, root account without MFA, old IAM access keys, security groups open to 0.0.0.0/0, ...)
 and writes a single HTML report with suggested fixes. Read-only, runs on your machine, talks only to AWS.
-
-> **TODO: add screenshot of the report here** (`docs/report.png`, e.g. `![hanuman report](docs/report.png)`)
 
 ## Quickstart
 
 Run it without installing:
 
 ```sh
-uvx hanuman
+uvx hanuman-cli
 ```
 
-Or install it:
+Or install it, then run `hanuman`:
 
 ```sh
-pipx install hanuman
+pipx install hanuman-cli
 # or
-pip install hanuman
+pip install hanuman-cli
 ```
+
+> **Alpha:** until 0.1.0 is out, ask for the pre-release explicitly:
+> `uvx hanuman-cli@0.1.0a1` or `pip install --pre hanuman-cli`.
 
 Requirements: Python 3.11+ and AWS credentials on your machine (any profile the AWS CLI can use).
 
 ## What it looks like
 
-
-// Add screenshots
+![hanuman report: health verdict, check outcomes, findings by severity and the list of checks](https://raw.githubusercontent.com/shivtej1505/hanuman/main/docs/report.png)
 
 ## What it checks
 
@@ -123,7 +123,7 @@ hanuman --copy-config     # writes ./hanuman.toml, every option listed and comme
 ```
 
 Uncomment and edit only what you want to change; everything else keeps the built-in defaults
-([`src/hanuman/default.toml`](src/hanuman/default.toml)). For example:
+([`src/hanuman/default.toml`](https://github.com/shivtej1505/hanuman/blob/main/src/hanuman/default.toml)). For example:
 
 ```toml
 [checks.iam-old-access-keys]
@@ -156,23 +156,6 @@ multi-account and multi-region scans. hanuman is the opposite trade-off: 19 high
 one dependency, a report in seconds. Use hanuman for a quick health check; use Prowler or other tools for a
 full audit.
 
-## Contributing
-
-```sh
-git clone https://github.com/shivtej1505/hanuman && cd hanuman
-uv venv && uv pip install -e ".[dev]"
-.venv/bin/hanuman            # run it
-.venv/bin/python -m pytest   # tests run against mocked AWS (moto), no account needed
-```
-
-To add a check, write two small functions in the matching module under `src/hanuman/checks/`:
-
-- `probe(ctx)`: one cheap read call, used to find out up front whether you have permission.
-- `run(ctx)`: returns `(findings, number_of_resources_scanned)`.
-
-Then add a `Check(...)` entry with its title, severity, required permissions and suggested fix to that
-module's `CHECKS` list, and add a test.
-
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/shivtej1505/hanuman/blob/main/LICENSE).

@@ -99,6 +99,22 @@ status); it doesn't change any user or credential.
 
 The report is saved in the current directory as `hanuman-report-<account>-<region>-<time>.html`.
 
+## Filter by name
+
+Check only some resources, e.g. everything belonging to one service or environment:
+
+```bash
+hanuman --match 'prod-*'                       # glob: * ? [abc]
+hanuman --match 'prod-*' --match '*-payments'  # repeat for more patterns (any can match)
+```
+
+- A pattern is matched against the resource's name or id (bucket, user, `sg-...`, `i-...`, DB id). For EC2
+  and RDS resources it is also matched against the `Name` tag. Case is ignored.
+- The 6 account-level checks (root user, S3 account Block Public Access, CloudTrail, GuardDuty) are skipped
+  with `--match` and shown as "Not run".
+- A check where nothing matched shows "No match", not "Passed". If nothing matched at all, the report says so,
+  which usually means a typo in the pattern.
+
 ## Configuration (optional)
 
 hanuman works with no configuration. To change its behaviour, create a policy file:

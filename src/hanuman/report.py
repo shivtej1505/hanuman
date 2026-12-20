@@ -11,12 +11,20 @@ REPO_URL = "https://github.com/shivtej1505/hanuman"
 IDENTITY_MAX_CHARS = 48
 
 SEVERITY_COLORS = {"Critical": "#d64545", "High": "#ef7d3c", "Medium": "#e0a800", "Low": "#5c7cfa"}
-OUTCOME_COLORS = {"passed": "#2f9e44", "failed": "#d64545", "skipped": "#aab1bf", "error": "#e0a800"}
+OUTCOME_COLORS = {
+    "passed": "#2f9e44",
+    "failed": "#d64545",
+    "no-match": "#9aa2b4",
+    "skipped": "#aab1bf",
+    "error": "#e0a800",
+}
+NOT_IN_FILTER_COLOR = "#c4c9d4"
 _SVG = "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>{}</svg>"
 VERDICT_ICONS = {
     "good": _SVG.format("<path d='M5 12.5 10 17 19 7'/>"),
     "warn": _SVG.format("<circle cx='12' cy='12' r='9'/><path d='M12 7.5v5.5'/><path d='M12 16.5v.01'/>"),
     "bad": _SVG.format("<path d='M12 3 2 20h20L12 3z'/><path d='M12 10v4'/><path d='M12 17.5v.01'/>"),
+    "none": _SVG.format("<circle cx='11' cy='11' r='7'/><path d='m20 20-4-4'/>"),
 }
 STATUS_LABELS = {
     "failed": "&#10005; Failed",
@@ -24,6 +32,8 @@ STATUS_LABELS = {
     "skipped": "&ndash; Skipped",
     "error": "! Error",
     "disabled": "&ndash; Disabled",
+    "out-of-scope": "&ndash; Not run",
+    "no-match": "&ndash; No match",
 }
 
 
@@ -66,10 +76,16 @@ def _severity(sev):
     return f"<span class='sev'>{_swatch(SEVERITY_COLORS[sev])}{escape(sev)}</span>"
 
 
-def _verdict(results):
+def patterns_label(match):
+    return ", ".join(f"'{m}'" for m in match)
+
+
+def _verdict(results, match=()):
     """Return (css class, label, headline) for the health verdict."""
     counts = {sev: sum(len(r.findings) for r in results if r.check.severity == sev) for sev in SEVERITIES}
     ran = sum(1 for r in results if r.status in ("passed", "failed"))
+    if match and not ran and any(r.status == "no-match" for r in results):
+        return "none", "No match", f"No resources matched {patterns_label(match)}"
     if counts["Critical"] or counts["High"]:
         cls, label, sevs, tail = "bad", "Unhealthy", ["Critical", "High"], ("needs attention", "need attention")
     elif counts["Medium"] or counts["Low"]:
@@ -81,7 +97,7 @@ def _verdict(results):
     return cls, label, f"{' and '.join(parts)} {'issue' if total == 1 else 'issues'} {tail[0] if total == 1 else tail[1]}"
 
 
-def _outcome(results):
+def _outcome(results, filtered=False, not_in_filter=0):
     by_status = {s: sum(1 for r in results if r.status == s) for s in OUTCOME_COLORS}
     ran = by_status["passed"] + by_status["failed"]
     segments = "".join(
@@ -90,27 +106,48 @@ def _outcome(results):
     labels = {
         "passed": f"{by_status['passed']} passed",
         "failed": f"{by_status['failed']} failed",
+        "no-match": f"{by_status['no-match']} no match",
         "skipped": f"{by_status['skipped']} skipped (missing permissions, so this result may be incomplete)",
         "error": f"{by_status['error']} could not run (errors, so this result may be incomplete)",
     }
     legend = "".join(
         f"<li>{_swatch(OUTCOME_COLORS[s])}{labels[s]}</li>" for s, n in by_status.items() if n or s in ("passed", "failed")
     )
+    if not_in_filter:
+        legend += f"<li>{_swatch(NOT_IN_FILTER_COLOR)}{_plural(not_in_filter, 'account-level check')} not run (--match)</li>"
     aria = ", ".join(f"{n} {s}" for s, n in by_status.items() if n)
+    ran_text = "checks had matching resources" if filtered else "checks ran"
     return (
-        f"<div class='ran'>{ran} of {len(results)} checks ran</div>"
+        f"<div class='ran'>{ran} of {len(results)} {ran_text}</div>"
         f"<div class='bar' role='img' aria-label='{aria}'>{segments}</div>"
         f"<ul class='legend'>{legend}</ul>"
     )
 
 
 def _counts_cell(result):
-    if result.status in ("skipped", "error", "disabled"):
+    if result.status in ("skipped", "error", "disabled", "out-of-scope"):
         return "<span class='muted'>&ndash;</span>"
+    if result.status == "no-match":
+        return "<span class='muted'>0 matched</span>"
     flagged = len(result.findings)
     flagged_html = f"<a href='#{_anchor(result.check)}'>{flagged}</a>" if flagged else "0"
     accepted = f"<div class='msg'>{len(result.accepted)} accepted</div>" if result.accepted else ""
     return f"{flagged_html} / {escape(_plural(result.scanned, result.check.unit))}{accepted}"
+
+
+# Rows hidden behind the "Show N more" checkbox: checks that did not look at anything.
+QUIET_STATUSES = {"no-match": "no match", "out-of-scope": "not run", "disabled": "disabled"}
+
+
+def _checks_toggle(results):
+    """CSS-only checkbox (see template) that shows the quiet rows; empty when there are none."""
+    counts = {s: sum(1 for r in results if r.status == s) for s in QUIET_STATUSES}
+    total = sum(counts.values())
+    if not total:
+        return ""
+    parts = ", ".join(f"{n} {QUIET_STATUSES[s]}" for s, n in counts.items() if n)
+    checked = " checked" if total == len(results) else ""  # nothing else to show: don't start with an empty table
+    return f"<label class='toggle'><input type='checkbox' id='show-quiet'{checked}> Show {total} more ({parts})</label>"
 
 
 def _checks_table(results):
@@ -118,8 +155,9 @@ def _checks_table(results):
     for r in results:
         check = r.check
         reason = f"<div class='msg'>{escape(r.message)}</div>" if r.message else ""
+        quiet = " class='quiet'" if r.status in QUIET_STATUSES else ""
         rows.append(
-            f"<tr><td>{_severity(check.severity)}</td>"
+            f"<tr{quiet}><td>{_severity(check.severity)}</td>"
             f"<td>{escape(check.title)}{reason}</td>"
             f"<td class='muted'>{escape(check.service)}</td>"
             f"<td class='status st-{r.status}'>{STATUS_LABELS[r.status]}</td>"
@@ -268,13 +306,14 @@ def to_markdown(ctx, identity_arn, results, verdict_label, headline):
     """Short summary for pasting into an issue, PR or chat."""
     failed = [r for r in results if r.status == "failed"]
     not_run = [r for r in results if r.status in ("skipped", "error")]
-    results = [r for r in results if r.status != "disabled"]
+    results = [r for r in results if r.status not in ("disabled", "out-of-scope")]
     ran = sum(1 for r in results if r.status in ("passed", "failed"))
     lines = [
         f"## AWS health report: {verdict_label}",
         "",
         f"Account `{ctx.account_id}` · Region `{ctx.region}` · {datetime.now(timezone.utc):%Y-%m-%d}",
         "",
+        *([f"Filter: {', '.join(f'`{m}`' for m in ctx.match)} (account-level checks not run)", ""] if ctx.match else []),
         f"**{headline}.** {ran} of {len(results)} checks ran, {len(failed)} failed.",
     ]
     if failed:
@@ -303,14 +342,21 @@ def render(ctx, identity_arn, results):
     # Fixed order: by severity, then the order checks are defined in (sorted() is stable).
     results = sorted(results, key=lambda r: order[r.check.severity])
     failed = [r for r in results if r.status == "failed"]
-    active = [r for r in results if r.status != "disabled"]  # disabled checks only appear in the table
+    # Disabled and out-of-filter checks only appear in the table.
+    active = [r for r in results if r.status not in ("disabled", "out-of-scope")]
+    not_in_filter = sum(1 for r in results if r.status == "out-of-scope")
 
     tiles = "".join(
         f"<div class='tile panel'><div class='lbl'>{_swatch(SEVERITY_COLORS[sev])}{sev}</div>"
         f"<div class='n'>{sum(len(r.findings) for r in failed if r.check.severity == sev)}</div></div>"
         for sev in SEVERITIES
     )
-    verdict_cls, verdict_label, headline = _verdict(results)
+    verdict_cls, verdict_label, headline = _verdict(results, ctx.match)
+    if verdict_cls == "none":
+        no_findings = f"<p class='muted'>Nothing to show: no resources matched {escape(patterns_label(ctx.match))}.</p>"
+    else:
+        no_findings = "<p class='ok-all'>No issues found by the checks that ran.</p>"
+    filter_row = f"<dt>Filter</dt><dd>{escape(', '.join(ctx.match))}</dd>" if ctx.match else ""
     warnings = "".join(f"<li>{escape(w)}</li>" for w in ctx.warnings)
 
     template = Template(files("hanuman").joinpath("template.html").read_text(encoding="utf-8"))
@@ -327,13 +373,15 @@ def render(ctx, identity_arn, results):
         verdict_label=verdict_label,
         verdict_icon=VERDICT_ICONS[verdict_cls],
         headline=escape(headline),
-        outcome=_outcome(active),
+        outcome=_outcome(active, bool(ctx.match), not_in_filter),
+        filter_row=filter_row,
         policy=escape(ctx.policy),
         tiles=tiles,
         checks_table=_checks_table(results),
+        checks_toggle=_checks_toggle(results),
         markdown=escape(to_markdown(ctx, identity_arn, results, verdict_label, headline)),
         copy_markdown=_copy_button("markdown", "Copy as Markdown"),
         findings="".join(_finding_card(r, ctx) for r in failed)
-        or "<p class='ok-all'>No issues found by the checks that ran.</p>",
+        or no_findings,
         warnings=f"<h2>Warnings</h2><ul class='plain'>{warnings}</ul>" if warnings else "",
     )

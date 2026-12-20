@@ -13,12 +13,16 @@ def db_instances(ctx):
     return ctx.cache["db_instances"]
 
 
+def _in_scope_instances(ctx):
+    return [db for db in db_instances(ctx) if ctx.in_scope(db["DBInstanceIdentifier"], tags=db.get("TagList"))]
+
+
 def probe_instances(ctx):
     ctx.client("rds").describe_db_instances(MaxRecords=20)
 
 
 def run_public_instances(ctx, settings):
-    instances = db_instances(ctx)
+    instances = _in_scope_instances(ctx)
     findings = [
         Finding(
             db["DBInstanceIdentifier"],
@@ -35,7 +39,7 @@ def run_public_instances(ctx, settings):
 
 
 def run_unencrypted_instances(ctx, settings):
-    instances = db_instances(ctx)
+    instances = _in_scope_instances(ctx)
     findings = []
     for db in instances:
         if db.get("StorageEncrypted"):
@@ -71,8 +75,10 @@ def run_public_snapshots(ctx, settings):
     findings, scanned = [], 0
     for page in rds.get_paginator("describe_db_snapshots").paginate(SnapshotType="manual"):
         for snap in page["DBSnapshots"]:
-            scanned += 1
             snap_id = snap["DBSnapshotIdentifier"]
+            if not ctx.in_scope(snap_id, tags=snap.get("TagList")):
+                continue
+            scanned += 1
             try:
                 attrs = rds.describe_db_snapshot_attributes(DBSnapshotIdentifier=snap_id)
             except ClientError as err:
@@ -96,8 +102,10 @@ def run_public_snapshots(ctx, settings):
         pages = []
     for page in pages:
         for snap in page["DBClusterSnapshots"]:
-            scanned += 1
             snap_id = snap["DBClusterSnapshotIdentifier"]
+            if not ctx.in_scope(snap_id, tags=snap.get("TagList")):
+                continue
+            scanned += 1
             try:
                 attrs = rds.describe_db_cluster_snapshot_attributes(DBClusterSnapshotIdentifier=snap_id)
             except ClientError as err:

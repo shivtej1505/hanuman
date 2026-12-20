@@ -37,6 +37,7 @@
   .pill.good { background: var(--good-bg); color: var(--good-fg); }
   .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
   .pill.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  .pill.none { background: var(--code-bg); color: var(--muted); }
   .headline { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.35; }
   .ran { font-size: 14px; font-weight: 600; margin-top: 8px; }
   .bar { display: flex; gap: 2px; height: 10px; border-radius: 4px; overflow: hidden; }
@@ -55,6 +56,9 @@
   th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; border-bottom: 1px solid var(--line); padding: 10px 14px; }
   td { border-bottom: 1px solid var(--line); padding: 10px 14px; vertical-align: top; }
   table.checks tr:last-child td { border-bottom: 0; }
+  .section-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .toggle { font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; }
+  body:has(#show-quiet:not(:checked)) tr.quiet { display: none; }
   .num { text-align: right; white-space: nowrap; }
   table.checks a { font-weight: 650; color: var(--fail-text); }
   .status { font-weight: 500; white-space: nowrap; }
@@ -81,7 +85,7 @@
   ul.plain li { padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
   ul.plain li:last-child { border-bottom: 0; }
   tr.accepted td { color: var(--muted); }
-  .st-disabled { color: var(--muted); }
+  .st-disabled, .st-out-of-scope, .st-no-match { color: var(--muted); }
   .ok-all { color: var(--pass-text); font-weight: 500; }
   .title-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
   .title-row h1 { margin: 0; }
@@ -112,6 +116,7 @@
       <dt>Region</dt><dd>$region</dd>
       <dt>Profile</dt><dd>$profile</dd>
       <dt>Policy</dt><dd title="$policy">$policy</dd>
+      $filter_row
       <dt>Identity</dt><dd title="$identity_full">$identity</dd>
       <dt>Generated</dt><dd>$generated</dd>
     </dl>
@@ -119,7 +124,7 @@
 
   <div class="tiles">$tiles</div>
 
-  <h2>All checks</h2>
+  <div class="section-row"><h2>All checks</h2>$checks_toggle</div>
   <div class="panel checks-wrap">$checks_table</div>
 
   <h2>Findings</h2>

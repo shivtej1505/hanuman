@@ -96,7 +96,7 @@ def run_public_buckets(ctx, settings):
     except ClientError:
         account = {flag: False for flag in BPA_FLAGS}  # can't read account settings: judge on bucket settings only
     findings = []
-    buckets = ctx.client("s3").list_buckets().get("Buckets", [])
+    buckets = [b for b in ctx.client("s3").list_buckets().get("Buckets", []) if ctx.in_scope(b["Name"])]
     for bucket in buckets:
         name = bucket["Name"]
         try:

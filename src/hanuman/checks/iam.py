@@ -24,7 +24,7 @@ def credential_report(ctx):
 
 
 def _users(ctx):
-    return [row for row in credential_report(ctx) if row["user"] != ROOT]
+    return [row for row in credential_report(ctx) if row["user"] != ROOT and ctx.in_scope(row["user"])]
 
 
 def _root(ctx):
@@ -161,8 +161,10 @@ def run_admin_users(ctx, settings):
     findings, scanned = [], 0
     for page in iam.get_paginator("list_users").paginate():
         for user in page["Users"]:
-            scanned += 1
             name = user["UserName"]
+            if not ctx.in_scope(name):
+                continue
+            scanned += 1
             for policies in iam.get_paginator("list_attached_user_policies").paginate(UserName=name):
                 if any(p["PolicyArn"] == ADMIN_POLICY_ARN for p in policies["AttachedPolicies"]):
                     findings.append(

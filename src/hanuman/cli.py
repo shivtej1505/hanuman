@@ -10,7 +10,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from hanuman import __version__, config
 from hanuman.checks import ALL_CHECKS
-from hanuman.checks.base import SEVERITIES, Result, error_code, is_access_denied
+from hanuman.checks.base import ACCOUNT_UNITS, SEVERITIES, Result, error_code, is_access_denied
 from hanuman.report import render
 from hanuman.session import Context, pick_profile, pick_region
 
@@ -40,6 +40,10 @@ def run_checks(ctx, checks):
             found, scanned = check.run(ctx, check.settings)
             findings = [f for f in found if f.key not in check.allow]
             accepted = [f for f in found if f.key in check.allow]
+            if ctx.match and not scanned:
+                results.append(Result(check, "no-match", [], 0))
+                print("no match")
+                continue
             results.append(Result(check, "failed" if findings else "passed", findings, scanned, accepted=accepted))
             note = f" ({len(accepted)} accepted)" if accepted else ""
             print((f"{len(findings)} finding(s)" if findings else "ok") + note)
@@ -62,7 +66,7 @@ def open_in_browser(path):
         pass
 
 
-def scan(config_path=None):
+def scan(config_path=None, match=None):
     try:
         policy = config.load(config_path)
     except config.ConfigError as err:
@@ -71,6 +75,15 @@ def scan(config_path=None):
     checks = config.configure(ALL_CHECKS, policy.checks)
     enabled = [c for c in checks if c.enabled]
     disabled = [Result(c, "disabled", [], message="disabled in policy") for c in checks if not c.enabled]
+    out_of_scope = []
+    if match:
+        out_of_scope = [
+            Result(c, "out-of-scope", [], message="account-level; --match skips these") for c in enabled if c.unit in ACCOUNT_UNITS
+        ]
+        enabled = [c for c in enabled if c.unit not in ACCOUNT_UNITS]
+        if not enabled:
+            print("--match needs at least one resource-level check enabled in the policy.", file=sys.stderr)
+            return 2
     policy_label = f"{policy.file} ({config.summarize(policy)})" if policy.file else "built-in defaults"
 
     profile = pick_profile()
@@ -86,11 +99,15 @@ def scan(config_path=None):
     ctx = Context(session, region, identity["Account"], profile)
     ctx.policy = policy_label
     ctx.report_settings = policy.report
+    ctx.match = match or []
     print(f"\nProfile:  {profile or '(default credentials)'}")
     print(f"Account:  {ctx.account_id}")
     print(f"Identity: {identity['Arn']}")
     print(f"Region:   {region}")
-    print(f"Policy:   {policy_label}\n")
+    print(f"Policy:   {policy_label}")
+    if match:
+        print(f"Filter:   {', '.join(match)} ({len(out_of_scope)} account-level checks not run)")
+    print()
 
     print("Checking permissions ...")
     runnable, skipped = probe_checks(ctx, enabled)
@@ -103,7 +120,12 @@ def scan(config_path=None):
         return 1
 
     print("\nRunning checks ...")
-    results = run_checks(ctx, runnable) + skipped + disabled
+    results = run_checks(ctx, runnable) + skipped + disabled + out_of_scope
+    if match and not any(r.status in ("passed", "failed") for r in results):
+        message = f"No resources matched {', '.join(repr(m) for m in match)}. Check the pattern"
+        message += f"; the {len(out_of_scope)} account-level checks were not run." if out_of_scope else "."
+        ctx.warn(message)
+        print(f"\n{message}")
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     path = Path(f"hanuman-report-{ctx.account_id}-{region}-{stamp}.html").resolve()
@@ -132,6 +154,13 @@ def main(argv=None):
         action="store_true",
         help=f"write ./{config.USER_FILE} with every check and setting (all commented out) for you to edit, then exit",
     )
+    parser.add_argument(
+        "--match",
+        metavar="PATTERN",
+        action="append",
+        help="only check resources whose name, id or Name tag matches this glob (e.g. 'prod-*'); "
+        "case is ignored; repeat for more patterns. Account-level checks are not run",
+    )
     args = parser.parse_args(argv)
     if args.copy_config:
         try:
@@ -143,7 +172,7 @@ def main(argv=None):
         print("Uncomment and edit the settings you want to change; the rest keep their built-in defaults.")
         return 0
     try:
-        return scan(args.config)
+        return scan(args.config, args.match)
     except KeyboardInterrupt:
         print("\nCancelled.", file=sys.stderr)
         return 130

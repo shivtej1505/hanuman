@@ -67,7 +67,7 @@ def _ports_hit(rule, ports):
 
 def _open_group_findings(ctx, ports, include_all_ports):
     findings = []
-    groups = security_groups(ctx)
+    groups = [g for g in security_groups(ctx) if ctx.in_scope(g["GroupId"], g.get("GroupName"), tags=g.get("Tags"))]
     for group in groups:
         for rule in group.get("IpPermissions", []):
             perm = _open_ranges(rule)
@@ -114,8 +114,10 @@ def run_public_snapshots(ctx, settings):
     findings, scanned = [], 0
     for page in ec2.get_paginator("describe_snapshots").paginate(OwnerIds=["self"]):
         for snap in page["Snapshots"]:
-            scanned += 1
             snap_id = snap["SnapshotId"]
+            if not ctx.in_scope(snap_id, tags=snap.get("Tags")):
+                continue
+            scanned += 1
             try:
                 perms = ec2.describe_snapshot_attribute(SnapshotId=snap_id, Attribute="createVolumePermission")
             except ClientError as err:
@@ -140,7 +142,11 @@ def probe_images(ctx):
 
 
 def run_public_amis(ctx, settings):
-    images = ctx.client("ec2").describe_images(Owners=["self"]).get("Images", [])
+    images = [
+        img
+        for img in ctx.client("ec2").describe_images(Owners=["self"]).get("Images", [])
+        if ctx.in_scope(img["ImageId"], img.get("Name"), tags=img.get("Tags"))
+    ]
     findings = [
         Finding(
             f"{img['ImageId']} ({img.get('Name', '')})",
@@ -167,6 +173,8 @@ def run_imdsv1(ctx, settings):
         for reservation in page["Reservations"]:
             for inst in reservation["Instances"]:
                 if inst.get("State", {}).get("Name") in ("terminated", "shutting-down"):
+                    continue
+                if not ctx.in_scope(inst["InstanceId"], tags=inst.get("Tags")):
                     continue
                 scanned += 1
                 meta = inst.get("MetadataOptions", {})

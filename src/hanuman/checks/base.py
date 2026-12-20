@@ -5,6 +5,8 @@ from typing import Callable
 from botocore.exceptions import ClientError
 
 SEVERITIES = ["Critical", "High", "Medium", "Low"]
+# Checks with these units are about the whole account or region, so --match does not apply to them.
+ACCOUNT_UNITS = {"account", "region"}
 
 _ACCESS_DENIED_CODES = {
     "AccessDenied",
@@ -50,7 +52,7 @@ class Check:
 @dataclass
 class Result:
     check: Check
-    status: str  # "passed" | "failed" | "skipped" | "error" | "disabled"
+    status: str  # "passed" | "failed" | "skipped" | "error" | "disabled" | "out-of-scope" | "no-match"
     findings: list
     scanned: int = 0
     message: str = ""

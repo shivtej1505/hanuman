@@ -160,6 +160,62 @@ multi-account and multi-region scans. hanuman is the opposite trade-off: 19 high
 one dependency, a report in seconds. Use hanuman for a quick health check; use Prowler or other tools for a
 full audit.
 
+## Contributing
+
+Bug reports, check ideas and PRs are welcome. To set up and run the tests (AWS is mocked with moto, so no
+account is needed):
+
+```bash
+uv venv --python 3.11 && uv pip install -e ".[dev]"
+.venv/bin/pytest -q
+```
+
+A check is a `run` function plus a `Check` entry. For example, unencrypted EBS volumes, in
+`src/hanuman/checks/ec2.py`:
+
+```python
+def run_unencrypted_volumes(ctx, settings):
+    findings, scanned = [], 0
+    for page in ctx.client("ec2").get_paginator("describe_volumes").paginate():
+        for vol in page["Volumes"]:
+            if not ctx.in_scope(vol["VolumeId"], tags=vol.get("Tags")):  # --match
+                continue
+            scanned += 1
+            if not vol["Encrypted"]:
+                findings.append(Finding(
+                    vol["VolumeId"], "EBS volume is not encrypted.",
+                    created=vol.get("CreateTime"), tags=tag_dict(vol.get("Tags")),
+                ))
+    return findings, scanned
+
+
+CHECKS = [
+    ...,
+    Check(
+        id="ec2-unencrypted-volumes",
+        title="Unencrypted EBS volumes",
+        service="EC2",
+        permission="ec2:DescribeVolumes",
+        fix="Encrypt new volumes by default; copy existing ones through an encrypted snapshot.",
+        fix_cmd="aws ec2 enable-ebs-encryption-by-default --region {region}",
+        unit="volume",
+        probe=lambda ctx: ctx.client("ec2").describe_volumes(MaxResults=5),
+        run=run_unencrypted_volumes,
+    ),
+]
+```
+
+Then add its defaults to `src/hanuman/default.toml` (same order as `CHECKS`) and a moto test in `tests/`:
+
+```toml
+[checks.ec2-unencrypted-volumes]              # Unencrypted EBS volumes
+enabled = true
+severity = "Medium"
+allow = []
+```
+
+Checks make read-only AWS calls only and add no dependencies beyond boto3.
+
 ## License
 
 MIT. See [LICENSE](https://github.com/shivtej1505/hanuman/blob/main/LICENSE).

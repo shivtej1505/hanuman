@@ -22,9 +22,6 @@ pipx install hanuman-cli
 pip install hanuman-cli
 ```
 
-> **Alpha:** until 0.1.0 is out, ask for the pre-release explicitly:
-> `uvx hanuman-cli@0.1.0a1` or `pip install --pre hanuman-cli`.
-
 Requirements: Python 3.11+ and AWS credentials on your machine (any profile the AWS CLI can use).
 
 ## What it looks like

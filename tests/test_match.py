@@ -167,7 +167,7 @@ def test_run_checks_marks_no_match(ctx):
 def test_scan_with_match_that_matches_nothing(ctx, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "pick_profile", lambda: None)
-    monkeypatch.setattr(cli, "pick_region", lambda session: REGION)
+    monkeypatch.setattr(cli, "pick_region", lambda session, profile=None: REGION)
     monkeypatch.setattr(cli, "open_in_browser", lambda path: None)
     captured = {}
     monkeypatch.setattr(cli, "render", lambda ctx, arn, results: captured.update(ctx=ctx, results=results) or "")

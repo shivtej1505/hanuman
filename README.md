@@ -87,6 +87,9 @@ status); it doesn't change any user or credential.
   the question. With no profiles, it uses the default credential chain (environment variables, instance role).
 - **Region:** hanuman asks which region to scan, with the profile's region as the default (press Enter to keep
   it). One region per run; run it again for another region or account.
+- **Remembered:** the last profile, and the last region used with each profile, become the defaults next time, so
+  a repeat run is just Enter twice. Stored in `~/.local/state/hanuman/last.json` (or `$XDG_STATE_HOME`); names only,
+  no credentials.
 - **SSO:** run `aws sso login --profile <name>` first, then pick that profile.
 - **Assuming a role:** add a role profile to `~/.aws/config` and pick it:
 

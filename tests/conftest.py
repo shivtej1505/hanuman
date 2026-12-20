@@ -20,7 +20,8 @@ ACCOUNT = "123456789012"  # moto's default account id
 
 
 @pytest.fixture(autouse=True)
-def fake_aws_env(monkeypatch):
+def fake_aws_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # never touch the real last.json
     for key in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")

@@ -12,7 +12,7 @@ from hanuman import __version__, config
 from hanuman.checks import ALL_CHECKS
 from hanuman.checks.base import ACCOUNT_UNITS, SEVERITIES, Result, error_code, is_access_denied
 from hanuman.report import render
-from hanuman.session import Context, pick_profile, pick_region
+from hanuman.session import Context, pick_profile, pick_region, save_last
 
 
 def probe_checks(ctx, checks):
@@ -88,13 +88,14 @@ def scan(config_path=None, match=None):
 
     profile = pick_profile()
     session = boto3.Session(profile_name=profile)
-    region = pick_region(session)
+    region = pick_region(session, profile)
     try:
         identity = session.client("sts", region_name=region).get_caller_identity()
     except (ClientError, BotoCoreError) as err:
         print(f"\nCould not authenticate with profile '{profile or 'default'}': {err}", file=sys.stderr)
         print("If this is an SSO profile, run: aws sso login --profile <profile>", file=sys.stderr)
         return 1
+    save_last(profile, region)  # only after authentication works, so a bad choice isn't remembered
 
     ctx = Context(session, region, identity["Account"], profile)
     ctx.policy = policy_label

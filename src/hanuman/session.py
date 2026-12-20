@@ -1,7 +1,9 @@
 """AWS profile/region selection and the per-run Context shared by all checks."""
 
+import json
 import os
 from fnmatch import fnmatchcase
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
@@ -45,12 +47,46 @@ class Context:
         self.warnings.append(message)
 
 
-def choose(prompt, options):
-    """Ask the user to pick one option from a numbered list."""
+def state_file():
+    """Last used profile and regions: $XDG_STATE_HOME/hanuman/last.json (default ~/.local/state/hanuman/last.json)."""
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return Path(base) / "hanuman" / "last.json"
+
+
+def load_last():
+    """{"profile": ..., "regions": {profile: region}}; {} when missing or unreadable."""
+    try:
+        data = json.loads(state_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    regions = data.get("regions")
+    return {"profile": data.get("profile"), "regions": regions if isinstance(regions, dict) else {}}
+
+
+def save_last(profile, region):
+    """Best effort: remember this run's profile and its region; never fails the run."""
+    regions = load_last().get("regions", {})
+    regions[profile or ""] = region
+    try:
+        path = state_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"profile": profile, "regions": regions}, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def choose(prompt, options, default=None):
+    """Ask the user to pick one option from a numbered list; Enter picks `default` if it is one of them."""
     for i, option in enumerate(options, 1):
         print(f"  {i}) {option}")
+    has_default = default in options
+    hint = str(options.index(default) + 1) if has_default else f"1-{len(options)}"
     while True:
-        answer = input(f"{prompt} [1-{len(options)}]: ").strip()
+        answer = input(f"{prompt} [{hint}]: ").strip()
+        if not answer and has_default:
+            return default
         if answer.isdigit() and 1 <= int(answer) <= len(options):
             return options[int(answer) - 1]
         if answer in options:
@@ -68,13 +104,14 @@ def pick_profile():
     if len(profiles) == 1:
         return profiles[0]
     print("AWS profiles found:")
-    return choose("Pick a profile", profiles)
+    return choose("Pick a profile", profiles, default=load_last().get("profile"))
 
 
-def pick_region(session):
-    """Always ask; the profile's region (if any) is the default, so Enter keeps it."""
-    default = session.region_name
+def pick_region(session, profile=None):
+    """Always ask. Default: the last region used with this profile, else the profile's region; Enter keeps it."""
     valid = set(session.get_available_regions("ec2"))
+    last = load_last().get("regions", {}).get(profile or "")
+    default = last if last in valid else session.region_name
     prompt = f"Region to scan [{default}]: " if default else "Region to scan (e.g. us-east-1): "
     while True:
         region = input(prompt).strip() or default

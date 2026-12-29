@@ -2,9 +2,10 @@
 
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) ![Read-only](https://img.shields.io/badge/AWS-read--only-success) [![PyPI](https://img.shields.io/pypi/v/hanuman-cli)](https://pypi.org/project/hanuman-cli/) [![Downloads](https://static.pepy.tech/badge/hanuman-cli)](https://pepy.tech/projects/hanuman-cli)
 
-A lightweight AWS security scanner: one command checks your AWS account for common misconfigurations
-(public S3 buckets, root account without MFA, old IAM access keys, security groups open to 0.0.0.0/0, ...)
-and writes a single HTML report with suggested fixes. Read-only, runs on your machine, talks only to AWS.
+An **ultra-fast**, lightweight AWS security scanner: one command runs 19 checks **in parallel** for common
+misconfigurations (public S3 buckets, root account without MFA, old IAM access keys, security groups open to
+0.0.0.0/0, ...) and writes a single HTML report with suggested fixes. **Add your own checks with a single Python
+file.** Read-only, runs on your machine, talks only to AWS.
 
 ## Quickstart
 
@@ -31,6 +32,10 @@ Requirements: Python 3.11+ and AWS credentials on your machine (any profile the 
 ## Why use this?
 
 - **One command, no setup:** no config files, no agents, no SaaS account to sign up for.
+- **Ultra fast:** checks run in parallel, and so do the per-bucket and per-snapshot calls inside them. Data shared by
+  several checks is fetched only once.
+- **Bring your own checks:** drop a `custom_checks.py` in the folder you run it from. Your checks run in parallel with
+  the built-in ones and appear in the same report. No fork needed. [See how](#custom-checks-no-fork-needed)
 - **Read-only and local:** it only makes read calls to AWS. Nothing is sent anywhere else; no telemetry.
 - **Works with partial permissions:** checks you don't have permission for are skipped and listed, the rest still run.
 - **Context to decide and delegate:** each finding shows its owner (from tags), age, and whether it's managed by
@@ -38,7 +43,6 @@ Requirements: Python 3.11+ and AWS credentials on your machine (any profile the 
 - **Hand it to your coding agent:** "Copy fix prompt" gives Claude Code, Cursor or Copilot a prompt to
   fix the issue in your Terraform/CDK/CloudFormation code first, and only fall back to CLI commands with your OK.
 - **Fixes, not just findings:** every finding comes with a suggested fix and a ready-to-paste `aws` CLI command for that exact resource.
-- **Your own checks:** drop a `custom_checks.py` next to where you run it; no fork needed.
 - **No bloat:** one dependency (boto3), about 2,100 lines of code, a single self-contained HTML report.
 
 ## What it checks
@@ -49,6 +53,7 @@ Requirements: Python 3.11+ and AWS credentials on your machine (any profile the 
 - RDS: 3 checks
 - CloudTrail: 1 check
 - GuardDuty: 1 check
+- Yours: [add custom checks](#custom-checks-no-fork-needed)
 
 [View details](https://github.com/shivtej1505/hanuman/blob/main/src/hanuman/default.toml)
 
@@ -207,9 +212,9 @@ CHECKS = [
 ## How is this different from Prowler or ScoutSuite?
 
 Prowler and ScoutSuite are full audit frameworks: hundreds of checks, compliance mappings (CIS, SOC2, PCI),
-multi-account and multi-region scans. hanuman is the opposite trade-off: 19 high-signal checks, one command,
-one dependency, a report in seconds. Use hanuman for a quick health check; use Prowler or other tools for a
-full audit.
+multi-account and multi-region scans. hanuman is the opposite trade-off: 19 high-signal checks run in parallel,
+plus your own, one command, one dependency, a report in seconds. Use hanuman for a quick health check; use Prowler
+or other tools for a full audit.
 
 ## Contributing
 

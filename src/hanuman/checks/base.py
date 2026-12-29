@@ -47,6 +47,7 @@ class Check:
     enabled: bool = True
     allow: tuple = ()
     settings: dict = field(default_factory=dict)
+    custom: bool = False  # loaded from custom_checks, set by plugins.load()
 
 
 @dataclass
@@ -57,6 +58,21 @@ class Result:
     scanned: int = 0
     message: str = ""
     accepted: list = field(default_factory=list)  # findings matched by the policy's allow list
+
+
+def check_output(output):
+    """Validate what a check's run() returned, so a bug in a custom check can't break the whole report."""
+    findings, scanned = output
+    for f in findings:
+        if not isinstance(f, Finding):
+            raise TypeError(f"run() must return Finding objects, got {type(f).__name__}")
+        if not all(isinstance(v, str) for v in (f.resource, f.detail, f.fix_cmd, f.id)):
+            raise TypeError("a Finding's resource, detail, fix_cmd and id must be strings")
+        if not isinstance(f.tags, dict) or not (f.created is None or isinstance(f.created, datetime)):
+            raise TypeError("a Finding's tags must be a dict and created a datetime")
+    if not isinstance(scanned, int):
+        raise TypeError("run() must return (findings, number of resources scanned)")
+    return findings, scanned
 
 
 def tag_dict(tag_list):

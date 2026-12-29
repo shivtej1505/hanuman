@@ -2,54 +2,77 @@ import argparse
 import os
 import sys
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from hanuman import __version__, config
+from hanuman import __version__, config, plugins
 from hanuman.checks import ALL_CHECKS
-from hanuman.checks.base import ACCOUNT_UNITS, SEVERITIES, Result, error_code, is_access_denied
+from hanuman.checks.base import ACCOUNT_UNITS, SEVERITIES, Result, check_output, error_code, is_access_denied
 from hanuman.report import render
-from hanuman.session import Context, pick_profile, pick_region, save_last
+from hanuman.session import WORKERS, Context, pick_profile, pick_region, save_last
 
 
 def probe_checks(ctx, checks):
     """Split checks into runnable ones and skipped results (missing permission or other probe error)."""
-    runnable, skipped = [], []
-    for check in checks:
+
+    def probe(check):
+        """None when the check can run, else its skipped/error result."""
         try:
             check.probe(ctx)
-            runnable.append(check)
         except ClientError as err:
             if is_access_denied(err):
-                skipped.append(Result(check, "skipped", [], message=f"missing permission: {check.permission}"))
-            else:
-                skipped.append(Result(check, "error", [], message=f"{error_code(err)}: {err}"))
+                return Result(check, "skipped", [], message=f"missing permission: {check.permission}")
+            return Result(check, "error", [], message=f"{error_code(err)}: {err}")
         except BotoCoreError as err:
-            skipped.append(Result(check, "error", [], message=str(err)))
-    return runnable, skipped
+            return Result(check, "error", [], message=str(err))
+        except Exception as err:
+            return Result(check, "error", [], message=f"{type(err).__name__}: {err}")
+
+    outcomes = ctx.map(probe, checks)
+    return [c for c, r in zip(checks, outcomes) if r is None], [r for r in outcomes if r]
+
+
+def run_check(ctx, check):
+    try:
+        found, scanned = check_output(check.run(ctx, check.settings))
+    except (ClientError, BotoCoreError) as err:
+        return Result(check, "error", [], message=str(err))
+    except Exception as err:  # a bug in one check must not lose the results of the others
+        return Result(check, "error", [], message=f"{type(err).__name__}: {err}")
+    findings = [f for f in found if f.key not in check.allow]
+    accepted = [f for f in found if f.key in check.allow]
+    if ctx.match and not scanned:
+        return Result(check, "no-match", [], 0)
+    return Result(check, "failed" if findings else "passed", findings, scanned, accepted=accepted)
+
+
+def _outcome_text(result):
+    if result.status in ("error", "no-match"):
+        return result.status.replace("-", " ")
+    note = f" ({len(result.accepted)} accepted)" if result.accepted else ""
+    return (f"{len(result.findings)} finding(s)" if result.findings else "ok") + note
 
 
 def run_checks(ctx, checks):
+    """Run the checks in parallel; print and return their results in the order given."""
     results = []
-    for i, check in enumerate(checks, 1):
-        print(f"  [{i:>2}/{len(checks)}] {check.title} ... ", end="", flush=True)
-        try:
-            found, scanned = check.run(ctx, check.settings)
-            findings = [f for f in found if f.key not in check.allow]
-            accepted = [f for f in found if f.key in check.allow]
-            if ctx.match and not scanned:
-                results.append(Result(check, "no-match", [], 0))
-                print("no match")
-                continue
-            results.append(Result(check, "failed" if findings else "passed", findings, scanned, accepted=accepted))
-            note = f" ({len(accepted)} accepted)" if accepted else ""
-            print((f"{len(findings)} finding(s)" if findings else "ok") + note)
-        except (ClientError, BotoCoreError) as err:
-            results.append(Result(check, "error", [], message=str(err)))
-            print("error")
+    pool = ThreadPoolExecutor(WORKERS)
+    try:
+        futures = [pool.submit(run_check, ctx, check) for check in checks]
+        for i, (check, future) in enumerate(zip(checks, futures), 1):
+            print(f"  [{i:>2}/{len(checks)}] {check.title} ... ", end="", flush=True)
+            results.append(future.result())
+            print(_outcome_text(results[-1]))
+    except BaseException:  # Ctrl-C: stop the per-resource loops too, instead of waiting for them
+        ctx.cancelled.set()
+        raise
+    finally:
+        pool.shutdown(cancel_futures=True)
+    ctx.warnings.sort()  # threads add them in any order
     return results
 
 
@@ -68,11 +91,18 @@ def open_in_browser(path):
 
 def scan(config_path=None, match=None):
     try:
-        policy = config.load(config_path)
+        custom_files = plugins.find()
+        load_custom = bool(custom_files) and plugins.confirm(custom_files)
+        custom_checks = plugins.load(custom_files) if load_custom else []
+    except plugins.PluginError as err:
+        print(f"Custom checks error: {err}", file=sys.stderr)
+        return 2
+    try:
+        policy = config.load(config_path, custom_checks, ignore_unknown=bool(custom_files) and not load_custom)
     except config.ConfigError as err:
         print(f"Policy error: {err}", file=sys.stderr)
         return 2
-    checks = config.configure(ALL_CHECKS, policy.checks)
+    checks = config.configure(ALL_CHECKS + custom_checks, policy.checks)
     enabled = [c for c in checks if c.enabled]
     disabled = [Result(c, "disabled", [], message="disabled in policy") for c in checks if not c.enabled]
     out_of_scope = []
@@ -106,6 +136,11 @@ def scan(config_path=None, match=None):
     print(f"Identity: {identity['Arn']}")
     print(f"Region:   {region}")
     print(f"Policy:   {policy_label}")
+    if custom_checks:
+        print(f"Custom:   {len(custom_checks)} check(s) from {', '.join(str(f) for f in custom_files)}")
+    for warning in policy.warnings:
+        print(f"Warning:  {warning}")
+        ctx.warn(warning)
     if match:
         print(f"Filter:   {', '.join(match)} ({len(out_of_scope)} account-level checks not run)")
     print()

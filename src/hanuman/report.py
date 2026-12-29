@@ -80,6 +80,10 @@ def patterns_label(match):
     return ", ".join(f"'{m}'" for m in match)
 
 
+def _service(check):
+    return escape(check.service) + (" &middot; custom" if check.custom else "")
+
+
 def _verdict(results, match=()):
     """Return (css class, label, headline) for the health verdict."""
     counts = {sev: sum(len(r.findings) for r in results if r.check.severity == sev) for sev in SEVERITIES}
@@ -159,7 +163,7 @@ def _checks_table(results):
         rows.append(
             f"<tr{quiet}><td>{_severity(check.severity)}</td>"
             f"<td>{escape(check.title)}{reason}</td>"
-            f"<td class='muted'>{escape(check.service)}</td>"
+            f"<td class='muted'>{_service(check)}</td>"
             f"<td class='status st-{r.status}'>{STATUS_LABELS[r.status]}</td>"
             f"<td class='num'>{_counts_cell(r)}</td></tr>"
         )
@@ -291,7 +295,7 @@ def _finding_card(result, ctx):
   <header>
     {_severity(check.severity)}
     <h3>{escape(check.title)}</h3>
-    <span class="meta">{escape(check.service)} &middot; {len(result.findings)} of {escape(_plural(result.scanned, check.unit))}</span>
+    <span class="meta">{_service(check)} &middot; {len(result.findings)} of {escape(_plural(result.scanned, check.unit))}</span>
     {prompt_html}
   </header>
   <table><thead><tr><th>Resource</th><th>Issue</th><th>Owner</th><th class='num'>Age</th></tr></thead><tbody>{rows}</tbody></table>

@@ -38,7 +38,8 @@ Requirements: Python 3.11+ and AWS credentials on your machine (any profile the 
 - **Hand it to your coding agent:** "Copy fix prompt" gives Claude Code, Cursor or Copilot a prompt to
   fix the issue in your Terraform/CDK/CloudFormation code first, and only fall back to CLI commands with your OK.
 - **Fixes, not just findings:** every finding comes with a suggested fix and a ready-to-paste `aws` CLI command for that exact resource.
-- **No bloat:** one dependency (boto3), about 1,700 lines of code, a single self-contained HTML report.
+- **Your own checks:** drop a `custom_checks.py` next to where you run it; no fork needed.
+- **No bloat:** one dependency (boto3), about 2,100 lines of code, a single self-contained HTML report.
 
 ## What it checks
 
@@ -149,6 +150,59 @@ allow = ["my-website-bucket"]      # intentionally public: reported as "accepted
 - `allow` matches resource ids, which are mostly unique across accounts. IAM user and RDS names can repeat, so
   if you scan several accounts, keep one folder (and one `hanuman.toml`) per account.
 - New checks in future versions are picked up automatically; your file only holds your changes.
+
+## Custom checks (no fork needed)
+
+Put your checks in the folder you run hanuman from, under a fixed name: `custom_checks.py`, or a `custom_checks/`
+folder where every `.py` file is picked up (except files starting with `_`, which can hold shared helpers:
+`from custom_checks._shared import ...`). Each file defines a `CHECKS` list, using the same classes as the built-in
+checks:
+
+```python
+from hanuman.checks.base import Check, Finding, tag_dict
+
+
+def run_unencrypted_volumes(ctx, settings):
+    findings, scanned = [], 0
+    for page in ctx.client("ec2").get_paginator("describe_volumes").paginate():
+        for vol in page["Volumes"]:
+            if not ctx.in_scope(vol["VolumeId"], tags=vol.get("Tags")):  # --match
+                continue
+            scanned += 1
+            if not vol["Encrypted"] and vol["Size"] >= settings["min_size_gb"]:
+                findings.append(Finding(
+                    vol["VolumeId"], "EBS volume is not encrypted.",
+                    created=vol.get("CreateTime"), tags=tag_dict(vol.get("Tags")),
+                ))
+    return findings, scanned
+
+
+CHECKS = [
+    Check(
+        id="ec2-unencrypted-volumes",
+        title="Unencrypted EBS volumes of {min_size_gb} GB or more",
+        service="EC2",
+        permission="ec2:DescribeVolumes",      # shown when the check is skipped
+        fix="Encrypt new volumes by default; copy existing ones through an encrypted snapshot.",
+        fix_cmd="aws ec2 enable-ebs-encryption-by-default --region {region}",
+        unit="volume",                         # "account" or "region" for checks that --match should skip
+        probe=lambda ctx: ctx.client("ec2").describe_volumes(MaxResults=5),  # one cheap call: is access allowed?
+        run=run_unencrypted_volumes,
+        severity="Medium",
+        settings={"min_size_gb": 1},           # optional
+    ),
+]
+```
+
+- Severity, settings and exceptions of custom checks are changed in `hanuman.toml` like any other check, e.g.
+  `[checks.ec2-unencrypted-volumes]`.
+- Custom checks are code that runs with your AWS credentials, so hanuman lists the files and asks before loading them.
+  Only say yes to files you trust.
+- Clients from `ctx.client(...)` only allow `Get*`, `List*` and `Describe*` calls (and `GenerateCredentialReport`).
+  This catches mistakes; it is not a sandbox.
+- Checks run in parallel threads. For one call per resource, use `ctx.map(fn, items)`; to share a result between
+  checks, use `ctx.cached(key, fetch)`.
+- In `fix_cmd` and `title`, write literal braces as `{{` and `}}`.
 
 ## How is this different from Prowler or ScoutSuite?
 

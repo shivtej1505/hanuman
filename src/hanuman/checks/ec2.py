@@ -21,12 +21,12 @@ PORT_NAMES = {
 
 def security_groups(ctx):
     """All security groups in the region, fetched once per run (shared by two checks)."""
-    if "security_groups" not in ctx.cache:
-        groups = []
-        for page in ctx.client("ec2").get_paginator("describe_security_groups").paginate():
-            groups += page["SecurityGroups"]
-        ctx.cache["security_groups"] = groups
-    return ctx.cache["security_groups"]
+
+    def fetch():
+        pages = ctx.client("ec2").get_paginator("describe_security_groups").paginate()
+        return [group for page in pages for group in page["SecurityGroups"]]
+
+    return ctx.cached("security_groups", fetch)
 
 
 def _open_ranges(rule):
@@ -111,30 +111,28 @@ def probe_snapshots(ctx):
 
 def run_public_snapshots(ctx, settings):
     ec2 = ctx.client("ec2")
-    findings, scanned = [], 0
-    for page in ec2.get_paginator("describe_snapshots").paginate(OwnerIds=["self"]):
-        for snap in page["Snapshots"]:
-            snap_id = snap["SnapshotId"]
-            if not ctx.in_scope(snap_id, tags=snap.get("Tags")):
-                continue
-            scanned += 1
-            try:
-                perms = ec2.describe_snapshot_attribute(SnapshotId=snap_id, Attribute="createVolumePermission")
-            except ClientError as err:
-                ctx.warn(f"EBS snapshot {snap_id}: could not read permissions ({error_code(err) or err}).")
-                continue
-            if any(p.get("Group") == "all" for p in perms.get("CreateVolumePermissions", [])):
-                findings.append(
-                    Finding(
-                        snap_id,
-                        "Snapshot can be copied by any AWS account.",
-                        f"aws ec2 modify-snapshot-attribute --region {ctx.region} --snapshot-id {snap_id} "
-                        "--attribute createVolumePermission --operation-type remove --group-names all",
-                        created=snap.get("StartTime"),
-                        tags=tag_dict(snap.get("Tags")),
-                    )
-                )
-    return findings, scanned
+
+    def inspect(snap):
+        snap_id = snap["SnapshotId"]
+        try:
+            perms = ec2.describe_snapshot_attribute(SnapshotId=snap_id, Attribute="createVolumePermission")
+        except ClientError as err:
+            ctx.warn(f"EBS snapshot {snap_id}: could not read permissions ({error_code(err) or err}).")
+            return None
+        if not any(p.get("Group") == "all" for p in perms.get("CreateVolumePermissions", [])):
+            return None
+        return Finding(
+            snap_id,
+            "Snapshot can be copied by any AWS account.",
+            f"aws ec2 modify-snapshot-attribute --region {ctx.region} --snapshot-id {snap_id} "
+            "--attribute createVolumePermission --operation-type remove --group-names all",
+            created=snap.get("StartTime"),
+            tags=tag_dict(snap.get("Tags")),
+        )
+
+    pages = ec2.get_paginator("describe_snapshots").paginate(OwnerIds=["self"])
+    snaps = [s for page in pages for s in page["Snapshots"] if ctx.in_scope(s["SnapshotId"], tags=s.get("Tags"))]
+    return [f for f in ctx.map(inspect, snaps) if f], len(snaps)
 
 
 def probe_images(ctx):

@@ -35,4 +35,4 @@ def fake_aws_env(monkeypatch, tmp_path):
 @pytest.fixture
 def ctx():
     with mock_aws():
-        yield Context(boto3.Session(region_name=REGION), REGION, ACCOUNT)
+        yield Context(boto3.Session(region_name=REGION), REGION, ACCOUNT, read_only=False)  # tests create resources with it

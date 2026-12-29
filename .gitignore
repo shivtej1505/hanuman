@@ -4,5 +4,7 @@ __pycache__/
 hanuman-report-*.html
 .pytest_cache/
 hanuman.toml
+/custom_checks.py
+/custom_checks/
 plan.md
 dist/

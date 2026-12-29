@@ -12,15 +12,17 @@ ADMIN_POLICY_ARN = "arn:aws:iam::aws:policy/AdministratorAccess"
 
 def credential_report(ctx):
     """Fetch the IAM credential report once per run: one CSV row per user (plus root)."""
-    if "credential_report" not in ctx.cache:
+
+    def fetch():
         iam = ctx.client("iam")
         for _ in range(30):
             if iam.generate_credential_report()["State"] == "COMPLETE":
                 break
             time.sleep(1)
         content = iam.get_credential_report()["Content"].decode("utf-8")
-        ctx.cache["credential_report"] = list(csv.DictReader(io.StringIO(content)))
-    return ctx.cache["credential_report"]
+        return list(csv.DictReader(io.StringIO(content)))
+
+    return ctx.cached("credential_report", fetch)
 
 
 def _users(ctx):

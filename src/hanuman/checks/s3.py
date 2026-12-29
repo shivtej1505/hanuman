@@ -13,7 +13,8 @@ PUBLIC_GRANTEES = {
 
 def account_bpa(ctx):
     """Account-level Block Public Access settings (all False when not configured)."""
-    if "s3_account_bpa" not in ctx.cache:
+
+    def fetch():
         try:
             resp = ctx.client("s3control").get_public_access_block(AccountId=ctx.account_id)
             config = resp["PublicAccessBlockConfiguration"]
@@ -21,8 +22,9 @@ def account_bpa(ctx):
             if error_code(err) != "NoSuchPublicAccessBlockConfiguration":
                 raise
             config = {}
-        ctx.cache["s3_account_bpa"] = {flag: bool(config.get(flag)) for flag in BPA_FLAGS}
-    return ctx.cache["s3_account_bpa"]
+        return {flag: bool(config.get(flag)) for flag in BPA_FLAGS}
+
+    return ctx.cached("s3_account_bpa", fetch)
 
 
 def run_account_bpa(ctx, settings):
@@ -95,9 +97,8 @@ def run_public_buckets(ctx, settings):
         account = account_bpa(ctx)
     except ClientError:
         account = {flag: False for flag in BPA_FLAGS}  # can't read account settings: judge on bucket settings only
-    findings = []
-    buckets = [b for b in ctx.client("s3").list_buckets().get("Buckets", []) if ctx.in_scope(b["Name"])]
-    for bucket in buckets:
+
+    def inspect(bucket):
         name = bucket["Name"]
         try:
             s3 = ctx.client("s3", _bucket_region(ctx.client("s3"), name))
@@ -109,19 +110,20 @@ def run_public_buckets(ctx, settings):
                 reasons += [f"ACL grants {g}" for g in _public_acl_grants(s3, name)]
         except ClientError as err:
             ctx.warn(f"S3 bucket {name}: could not inspect ({error_code(err) or err}).")
-            continue
-        if reasons:
-            findings.append(
-                Finding(
-                    name,
-                    "; ".join(reasons) + ".",
-                    f"aws s3api put-public-access-block --bucket {name} --public-access-block-configuration "
-                    "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true",
-                    created=bucket.get("CreationDate"),
-                    tags=_bucket_tags(s3, name),
-                )
-            )
-    return findings, len(buckets)
+            return None
+        if not reasons:
+            return None
+        return Finding(
+            name,
+            "; ".join(reasons) + ".",
+            f"aws s3api put-public-access-block --bucket {name} --public-access-block-configuration "
+            "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true",
+            created=bucket.get("CreationDate"),
+            tags=_bucket_tags(s3, name),
+        )
+
+    buckets = [b for b in ctx.client("s3").list_buckets().get("Buckets", []) if ctx.in_scope(b["Name"])]
+    return [f for f in ctx.map(inspect, buckets) if f], len(buckets)
 
 
 CHECKS = [

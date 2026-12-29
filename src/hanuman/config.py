@@ -31,6 +31,7 @@ class Policy:
     report: dict  # owner_tags, iac_tags
     file: Path | None = None  # override file used, if any
     overrides: dict = field(default_factory=dict)  # what the override file sets: {"checks": {...}, "report": {...}}
+    warnings: list = field(default_factory=list)
 
 
 def default_text():
@@ -68,9 +69,23 @@ def _validate(where, key, value, default):
         raise ConfigError(f"{where} {key}: expected {expected}, got {value!r}")
 
 
-def load(path=None):
-    """Built-in defaults, overridden key by key by ./hanuman.toml or the file at `path`."""
-    defaults = load_defaults()
+def custom_defaults(check):
+    """Policy entry of a custom check: the check object carries what default.toml has for the built-in ones."""
+    return {"enabled": check.enabled, "severity": check.severity, "allow": list(check.allow), **check.settings}
+
+
+def check_entry(where, entry):
+    """Validate a custom check's own defaults with the same rules as hanuman.toml."""
+    for key, value in entry.items():
+        _validate(where, key, value, True if key == "enabled" else value)
+
+
+def load(path=None, custom_checks=(), ignore_unknown=False):
+    """Built-in defaults, overridden key by key by ./hanuman.toml or the file at `path`.
+
+    ignore_unknown: warn about unknown check ids instead of failing (custom checks exist but were not loaded).
+    """
+    defaults = load_defaults() | {c.id: custom_defaults(c) for c in custom_checks}
     report = load_default_report()
     if path:
         file = Path(path)
@@ -101,6 +116,11 @@ def load(path=None):
         report[key] = value
 
     overrides = user.get("checks", {})
+    warnings = []
+    if ignore_unknown and isinstance(overrides, dict):
+        unknown = [check_id for check_id in overrides if check_id not in defaults]
+        overrides = {check_id: values for check_id, values in overrides.items() if check_id in defaults}
+        warnings = [f"{file}: [checks.{check_id}] ignored, because custom checks were not loaded." for check_id in unknown]
     merged = {check_id: dict(values) for check_id, values in defaults.items()}
     for check_id, values in overrides.items():
         if check_id not in defaults:
@@ -113,7 +133,7 @@ def load(path=None):
                 raise ConfigError(f"{file}: [checks.{check_id}] has no setting '{key}' (valid: {valid})")
             _validate(f"{file}: [checks.{check_id}]", key, value, defaults[check_id][key])
             merged[check_id][key] = value
-    return Policy(merged, report, file, {"checks": overrides, "report": report_overrides})
+    return Policy(merged, report, file, {"checks": overrides, "report": report_overrides}, warnings)
 
 
 def summarize(policy):

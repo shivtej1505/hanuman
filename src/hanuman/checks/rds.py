@@ -5,12 +5,12 @@ from hanuman.checks.base import Check, Finding, error_code, tag_dict
 
 def db_instances(ctx):
     """All DB instances in the region, fetched once per run (shared by two checks)."""
-    if "db_instances" not in ctx.cache:
-        instances = []
-        for page in ctx.client("rds").get_paginator("describe_db_instances").paginate():
-            instances += page["DBInstances"]
-        ctx.cache["db_instances"] = instances
-    return ctx.cache["db_instances"]
+
+    def fetch():
+        pages = ctx.client("rds").get_paginator("describe_db_instances").paginate()
+        return [db for page in pages for db in page["DBInstances"]]
+
+    return ctx.cached("db_instances", fetch)
 
 
 def _in_scope_instances(ctx):
@@ -72,58 +72,56 @@ def _is_public(attributes):
 
 def run_public_snapshots(ctx, settings):
     rds = ctx.client("rds")
-    findings, scanned = [], 0
-    for page in rds.get_paginator("describe_db_snapshots").paginate(SnapshotType="manual"):
-        for snap in page["DBSnapshots"]:
-            snap_id = snap["DBSnapshotIdentifier"]
-            if not ctx.in_scope(snap_id, tags=snap.get("TagList")):
-                continue
-            scanned += 1
-            try:
-                attrs = rds.describe_db_snapshot_attributes(DBSnapshotIdentifier=snap_id)
-            except ClientError as err:
-                ctx.warn(f"RDS snapshot {snap_id}: could not read attributes ({error_code(err) or err}).")
-                continue
-            if _is_public(attrs["DBSnapshotAttributesResult"].get("DBSnapshotAttributes", [])):
-                findings.append(
-                    Finding(
-                        snap_id,
-                        "DB snapshot can be restored by any AWS account.",
-                        f"aws rds modify-db-snapshot-attribute --region {ctx.region} --db-snapshot-identifier {snap_id} "
-                        "--attribute-name restore --values-to-remove all",
-                        created=snap.get("SnapshotCreateTime"),
-                        tags=tag_dict(snap.get("TagList")),
-                    )
-                )
+
+    def inspect_instance_snapshot(snap):
+        snap_id = snap["DBSnapshotIdentifier"]
+        try:
+            attrs = rds.describe_db_snapshot_attributes(DBSnapshotIdentifier=snap_id)
+        except ClientError as err:
+            ctx.warn(f"RDS snapshot {snap_id}: could not read attributes ({error_code(err) or err}).")
+            return None
+        if not _is_public(attrs["DBSnapshotAttributesResult"].get("DBSnapshotAttributes", [])):
+            return None
+        return Finding(
+            snap_id,
+            "DB snapshot can be restored by any AWS account.",
+            f"aws rds modify-db-snapshot-attribute --region {ctx.region} --db-snapshot-identifier {snap_id} "
+            "--attribute-name restore --values-to-remove all",
+            created=snap.get("SnapshotCreateTime"),
+            tags=tag_dict(snap.get("TagList")),
+        )
+
+    def inspect_cluster_snapshot(snap):
+        snap_id = snap["DBClusterSnapshotIdentifier"]
+        try:
+            attrs = rds.describe_db_cluster_snapshot_attributes(DBClusterSnapshotIdentifier=snap_id)
+        except ClientError as err:
+            ctx.warn(f"RDS cluster snapshot {snap_id}: could not read attributes ({error_code(err) or err}).")
+            return None
+        if not _is_public(attrs["DBClusterSnapshotAttributesResult"].get("DBClusterSnapshotAttributes", [])):
+            return None
+        return Finding(
+            snap_id,
+            "DB cluster snapshot can be restored by any AWS account.",
+            f"aws rds modify-db-cluster-snapshot-attribute --region {ctx.region} "
+            f"--db-cluster-snapshot-identifier {snap_id} --attribute-name restore --values-to-remove all",
+            created=snap.get("SnapshotCreateTime"),
+            tags=tag_dict(snap.get("TagList")),
+        )
+
+    def in_scope(snaps, id_key):
+        return [s for s in snaps if ctx.in_scope(s[id_key], tags=s.get("TagList"))]
+
+    pages = rds.get_paginator("describe_db_snapshots").paginate(SnapshotType="manual")
+    snaps = in_scope([s for page in pages for s in page["DBSnapshots"]], "DBSnapshotIdentifier")
     try:
         pages = list(rds.get_paginator("describe_db_cluster_snapshots").paginate(SnapshotType="manual"))
     except ClientError as err:
         ctx.warn(f"RDS cluster snapshots: could not list ({error_code(err) or err}).")
         pages = []
-    for page in pages:
-        for snap in page["DBClusterSnapshots"]:
-            snap_id = snap["DBClusterSnapshotIdentifier"]
-            if not ctx.in_scope(snap_id, tags=snap.get("TagList")):
-                continue
-            scanned += 1
-            try:
-                attrs = rds.describe_db_cluster_snapshot_attributes(DBClusterSnapshotIdentifier=snap_id)
-            except ClientError as err:
-                ctx.warn(f"RDS cluster snapshot {snap_id}: could not read attributes ({error_code(err) or err}).")
-                continue
-            result = attrs["DBClusterSnapshotAttributesResult"].get("DBClusterSnapshotAttributes", [])
-            if _is_public(result):
-                findings.append(
-                    Finding(
-                        snap_id,
-                        "DB cluster snapshot can be restored by any AWS account.",
-                        f"aws rds modify-db-cluster-snapshot-attribute --region {ctx.region} "
-                        f"--db-cluster-snapshot-identifier {snap_id} --attribute-name restore --values-to-remove all",
-                        created=snap.get("SnapshotCreateTime"),
-                        tags=tag_dict(snap.get("TagList")),
-                    )
-                )
-    return findings, scanned
+    cluster_snaps = in_scope([s for page in pages for s in page["DBClusterSnapshots"]], "DBClusterSnapshotIdentifier")
+    found = ctx.map(inspect_instance_snapshot, snaps) + ctx.map(inspect_cluster_snapshot, cluster_snaps)
+    return [f for f in found if f], len(snaps) + len(cluster_snaps)
 
 
 CHECKS = [

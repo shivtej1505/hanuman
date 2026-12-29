@@ -2,19 +2,40 @@
 
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 import boto3
 from botocore.config import Config
 
-_CLIENT_CONFIG = Config(retries={"mode": "standard", "max_attempts": 5})
+WORKERS = 8  # threads for running checks, and for the per-resource calls inside one check
+_CLIENT_CONFIG = Config(retries={"mode": "standard", "max_attempts": 10}, max_pool_connections=4 * WORKERS)
+_READ_PREFIXES = ("Get", "List", "Describe")
+_READ_OPERATIONS = {"GenerateCredentialReport"}  # only builds IAM's credential report
+
+
+class WriteBlocked(Exception):
+    """A check tried to call an AWS operation that is not a read."""
+
+
+class Cancelled(Exception):
+    """The scan was interrupted; stops the per-resource loops."""
+
+
+def _block_writes(model, **kwargs):
+    if not model.name.startswith(_READ_PREFIXES) and model.name not in _READ_OPERATIONS:
+        raise WriteBlocked(f"{model.name} is not a read-only AWS call; hanuman blocked it")
 
 
 class Context:
-    """Everything a check needs: a boto3 session, the region, the account id and a per-run cache."""
+    """Everything a check needs: a boto3 session, the region, the account id and a per-run cache.
 
-    def __init__(self, session, region, account_id, profile=None):
+    Checks run in parallel threads and share one Context.
+    """
+
+    def __init__(self, session, region, account_id, profile=None, read_only=True):
         self.session = session
         self.profile = profile
         self.region = region
@@ -24,14 +45,45 @@ class Context:
         self.cache = {}
         self.warnings = []
         self.match = []  # --match glob patterns; empty means every resource is in scope
+        self.read_only = read_only
+        self.cancelled = threading.Event()
         self._clients = {}
+        self._lock = threading.Lock()  # creating clients from one boto3 session is not thread-safe
+        self._key_locks = {}
 
     def client(self, service, region=None):
         region = region or self.region
         key = (service, region)
-        if key not in self._clients:
-            self._clients[key] = self.session.client(service, region_name=region, config=_CLIENT_CONFIG)
-        return self._clients[key]
+        with self._lock:
+            if key not in self._clients:
+                client = self.session.client(service, region_name=region, config=_CLIENT_CONFIG)
+                if self.read_only:
+                    client.meta.events.register("provide-client-params.*.*", _block_writes)
+                self._clients[key] = client
+            return self._clients[key]
+
+    def cached(self, key, fetch):
+        """Value of fetch(), called once per run even when several checks ask for it at the same time."""
+        with self._lock:
+            key_lock = self._key_locks.setdefault(key, threading.Lock())
+        with key_lock:
+            if key not in self.cache:
+                self.cache[key] = fetch()
+            return self.cache[key]
+
+    def map(self, fn, items):
+        """[fn(item) for item in items] in parallel, results in the same order. For one-call-per-resource loops."""
+
+        def call(item):
+            if self.cancelled.is_set():
+                raise Cancelled
+            return fn(item)
+
+        pool = ThreadPoolExecutor(WORKERS)
+        try:
+            return list(pool.map(call, items))
+        finally:
+            pool.shutdown(cancel_futures=True)
 
     def in_scope(self, *names, tags=None):
         """True when no --match filter is set, or a pattern matches one of the names or the Name tag (case ignored)."""

@@ -28,7 +28,7 @@ def _failed_check(result, ctx, paint):
     custom = " (custom)" if check.custom else ""
     lines = [
         f"{paint(check.severity.upper(), check.severity)}  {_clean(check.title)} [{check.id}]{custom}: "
-        f"{len(result.findings)} of {_plural(result.scanned, _clean(check.unit))}",
+        f"{result.flagged} of {_plural(result.scanned, _clean(check.unit))}",
     ]
     for f in result.findings:
         owner, iac, age = owner_of(f, ctx), iac_of(f, ctx), age_of(f)[0]

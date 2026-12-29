@@ -133,7 +133,7 @@ def _counts_cell(result):
         return "<span class='muted'>&ndash;</span>"
     if result.status == "no-match":
         return "<span class='muted'>0 matched</span>"
-    flagged = len(result.findings)
+    flagged = result.flagged
     flagged_html = f"<a href='#{_anchor(result.check)}'>{flagged}</a>" if flagged else "0"
     accepted = f"<div class='msg'>{len(result.accepted)} accepted</div>" if result.accepted else ""
     return f"{flagged_html} / {escape(_plural(result.scanned, result.check.unit))}{accepted}"
@@ -295,7 +295,7 @@ def _finding_card(result, ctx):
   <header>
     {_severity(check.severity)}
     <h3>{escape(check.title)}</h3>
-    <span class="meta">{_service(check)} &middot; {len(result.findings)} of {escape(_plural(result.scanned, check.unit))}</span>
+    <span class="meta">{_service(check)} &middot; {result.flagged} of {escape(_plural(result.scanned, check.unit))}</span>
     {prompt_html}
   </header>
   <table><thead><tr><th>Resource</th><th>Issue</th><th>Owner</th><th class='num'>Age</th></tr></thead><tbody>{rows}</tbody></table>
@@ -323,7 +323,7 @@ def to_markdown(ctx, identity_arn, results, verdict_label, headline):
     if failed:
         lines += ["", "| Severity | Check | Flagged |", "|---|---|---|"]
         lines += [
-            f"| {r.check.severity} | {r.check.title} | {len(r.findings)} of {_plural(r.scanned, r.check.unit)} |"
+            f"| {r.check.severity} | {r.check.title} | {r.flagged} of {_plural(r.scanned, r.check.unit)} |"
             for r in failed
         ]
         for r in failed:

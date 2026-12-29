@@ -5,6 +5,7 @@ import pytest
 
 from hanuman import cli
 from hanuman.checks.base import Check, Finding, Result
+from hanuman.report import render
 from hanuman.session import SelectionError, default_profile, default_region, load_last, save_last
 from hanuman.text_report import render_text
 
@@ -35,6 +36,16 @@ def test_failed_checks_worst_first_without_fixes(ctx):
     assert "  - r0: bad (owner: web; age: 1 m 10 d)" in out
     assert "Check quiet" not in out and "Checks: 2 failed, 1 passed" in out
     assert "\033" not in out
+
+
+def test_counts_resources_not_findings(ctx):
+    keys = [Finding("alice", "Access key 1 is old."), Finding("alice", "Access key 2 is old."), Finding("bob", "old")]
+    results = [Result(make_check(unit="user"), "failed", keys, 2)]
+    text = render_text(ctx, results)
+    assert "[x]: 2 of 2 users" in text and "Access key 1" in text and "Access key 2" in text
+    html = render(ctx, "arn", results)
+    assert "&middot; 2 of 2 users" in html and "<a href='#check-x'>2</a> / 2 users" in html
+    assert "| 2 of 2 users |" in html and "3 of 2" not in html
 
 
 def test_incomplete_scan_is_visible(ctx):

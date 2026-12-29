@@ -59,6 +59,11 @@ class Result:
     message: str = ""
     accepted: list = field(default_factory=list)  # findings matched by the policy's allow list
 
+    @property
+    def flagged(self):
+        """Number of resources with findings. One resource can have several, e.g. a user with two old keys."""
+        return len({f.key for f in self.findings})
+
 
 def check_output(output):
     """Validate what a check's run() returned, so a bug in a custom check can't break the whole report."""

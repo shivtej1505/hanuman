@@ -29,7 +29,7 @@ def test_truncate():
 def result(severity, status, n_findings=0):
     check = Check(id=f"{severity}-{status}", title="t", service="s", severity=severity, permission="p",
                   fix="f", fix_cmd="", unit="thing", probe=None, run=None)
-    return Result(check, status, [Finding("r", "d")] * n_findings, 3)
+    return Result(check, status, [Finding(f"r{i or ''}", "d") for i in range(n_findings)], 3)
 
 
 def test_verdicts():

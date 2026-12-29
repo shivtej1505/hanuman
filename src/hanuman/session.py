@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
@@ -27,6 +28,10 @@ class Cancelled(Exception):
 def _block_writes(model, **kwargs):
     if not model.name.startswith(_READ_PREFIXES) and model.name not in _READ_OPERATIONS:
         raise WriteBlocked(f"{model.name} is not a read-only AWS call; hanuman blocked it")
+
+
+class SelectionError(Exception):
+    """The profile or region is unknown, or can't be determined without asking."""
 
 
 class Context:
@@ -129,6 +134,11 @@ def save_last(profile, region):
         pass
 
 
+def is_interactive():
+    """Can we ask questions? Not when run by an agent, in CI or with piped input/output."""
+    return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+
+
 def choose(prompt, options, default=None):
     """Ask the user to pick one option from a numbered list; Enter picks `default` if it is one of them."""
     for i, option in enumerate(options, 1):
@@ -157,6 +167,33 @@ def pick_profile():
         return profiles[0]
     print("AWS profiles found:")
     return choose("Pick a profile", profiles, default=load_last().get("profile"))
+
+
+def default_profile():
+    """Profile to use when we can't ask: AWS_PROFILE, then the default credential chain, then the only profile."""
+    if os.environ.get("AWS_PROFILE"):
+        return os.environ["AWS_PROFILE"]
+    if os.environ.get("AWS_ACCESS_KEY_ID") or os.environ.get("AWS_DEFAULT_PROFILE"):
+        return None
+    profiles = sorted(boto3.Session().available_profiles)
+    if len(profiles) > 1:
+        raise SelectionError(f"Several AWS profiles found, pass one with --profile: {', '.join(profiles)}")
+    return profiles[0] if profiles else None
+
+
+def check_region(session, region):
+    if region not in session.get_available_regions("ec2"):
+        raise SelectionError(f"Unknown region '{region}'.")
+    return region
+
+
+def default_region(session):
+    """Region to use when we can't ask: from the environment or the profile. Never the last used one, so an
+    unattended run can't silently scan the wrong region."""
+    region = os.environ.get("AWS_REGION") or session.region_name
+    if not region:
+        raise SelectionError("No region configured, pass one with --region (e.g. --region us-east-1).")
+    return check_region(session, region)
 
 
 def pick_region(session, profile=None):

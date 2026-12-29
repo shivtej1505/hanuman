@@ -1,4 +1,5 @@
 """--match: glob filter on resource names, ids and Name tags."""
+import sys
 from dataclasses import replace
 
 import pytest
@@ -166,13 +167,12 @@ def test_run_checks_marks_no_match(ctx):
 
 def test_scan_with_match_that_matches_nothing(ctx, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "pick_profile", lambda: None)
-    monkeypatch.setattr(cli, "pick_region", lambda session, profile=None: REGION)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
     monkeypatch.setattr(cli, "open_in_browser", lambda path: None)
     captured = {}
     monkeypatch.setattr(cli, "render", lambda ctx, arn, results: captured.update(ctx=ctx, results=results) or "")
 
-    assert cli.main(["--match", "prdo-*", "--match", "x-*"]) == 0
+    assert cli.main(["--match", "prdo-*", "--match", "x-*", "--region", REGION, "--output", "html"]) == 0
     results, run_ctx = captured["results"], captured["ctx"]
     assert run_ctx.match == ["prdo-*", "x-*"]
     by_status = {}
@@ -182,7 +182,7 @@ def test_scan_with_match_that_matches_nothing(ctx, tmp_path, monkeypatch, capsys
     assert len(by_status["out-of-scope"]) == 6
     assert "passed" not in by_status and "failed" not in by_status
     assert any("No resources matched 'prdo-*', 'x-*'" in w for w in run_ctx.warnings)
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "Filter:   prdo-*, x-* (6 account-level checks not run)" in out
 
 

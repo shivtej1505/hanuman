@@ -4,8 +4,8 @@
 
 An **ultra-fast**, lightweight AWS security scanner: one command runs 19 checks **in parallel** for common
 misconfigurations (public S3 buckets, root account without MFA, old IAM access keys, security groups open to
-0.0.0.0/0, ...) and writes a single HTML report with suggested fixes. **Add your own checks with a single Python
-file.** Read-only, runs on your machine, talks only to AWS.
+0.0.0.0/0, ...) and prints what failed, right in your terminal. **Add your own checks with a single Python file.**
+Read-only, runs on your machine, talks only to AWS.
 
 ## Quickstart
 
@@ -27,23 +27,45 @@ Requirements: Python 3.11+ and AWS credentials on your machine (any profile the 
 
 ## What it looks like
 
-![hanuman report: health verdict, check outcomes, findings by severity and the list of checks](https://raw.githubusercontent.com/shivtej1505/hanuman/main/docs/report.png)
+![hanuman in a terminal: failed checks by severity, with the affected resources](https://raw.githubusercontent.com/shivtej1505/hanuman/main/docs/terminal.png)
+
+## Options
+
+```sh
+hanuman                                      # asks for profile and region
+hanuman --profile prod --region us-east-1    # asks nothing
+```
+
+| Option | What it does |
+|---|---|
+| `--profile NAME` | AWS profile to use |
+| `--region REGION` | Region to scan (one per run) |
+| `--output text\|html` | `text` (default) prints the failed checks; `html` saves a report with suggested fixes and opens it |
+| `--match PATTERN` | Only check resources whose name, id or `Name` tag matches, e.g. `'prod-*'` |
+| `--config PATH` | Policy file to use (default: `./hanuman.toml` if it exists) |
+| `--copy-config` | Write a starter `hanuman.toml` and exit |
+
+- Your last profile and region become the defaults next time.
+- Agents and CI are never asked anything: without a terminal, pass `--profile` and `--region`.
+- `--match` ignores case and can be repeated. Account-level checks (root user, CloudTrail, ...) don't run with it.
+- Using SSO? Run `aws sso login --profile <name>` first.
 
 ## Why use this?
 
-- **One command, no setup:** no config files, no agents, no SaaS account to sign up for.
+- **One command, no setup:** no config files, no agents to install, no SaaS account to sign up for.
 - **Ultra fast:** checks run in parallel, and so do the per-bucket and per-snapshot calls inside them. Data shared by
   several checks is fetched only once.
+- **Made for the terminal, and for coding agents:** short plain-text output that Claude Code, Cursor or Copilot can
+  run and read by themselves.
 - **Bring your own checks:** drop a `custom_checks.py` in the folder you run it from. Your checks run in parallel with
   the built-in ones and appear in the same report. No fork needed. [See how](#custom-checks-no-fork-needed)
 - **Read-only and local:** it only makes read calls to AWS. Nothing is sent anywhere else; no telemetry.
 - **Works with partial permissions:** checks you don't have permission for are skipped and listed, the rest still run.
-- **Context to decide and delegate:** each finding shows its owner (from tags), age, and whether it's managed by
-  CloudFormation or another IaC tool.
-- **Hand it to your coding agent:** "Copy fix prompt" gives Claude Code, Cursor or Copilot a prompt to
-  fix the issue in your Terraform/CDK/CloudFormation code first, and only fall back to CLI commands with your OK.
-- **Fixes, not just findings:** every finding comes with a suggested fix and a ready-to-paste `aws` CLI command for that exact resource.
-- **No bloat:** one dependency (boto3), about 2,100 lines of code, a single self-contained HTML report.
+- **Context to decide and delegate:** findings show the owner (from tags), age, and whether the resource is managed by
+  CloudFormation or another IaC tool, when AWS has that information.
+- **Fixes when you want them:** `--output html` adds a suggested fix for every failed check, `aws` commands where they
+  apply, and a "Copy fix prompt" button for your coding agent.
+- **No bloat:** one dependency (boto3), about 2,300 lines of code.
 
 ## What it checks
 
@@ -78,59 +100,17 @@ If you'd rather grant exactly what is used:
 | CloudTrail                       | `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus` |
 | GuardDuty                        | `guardduty:ListDetectors`, `guardduty:GetDetector` |
 
-Optional, only to fill the Owner column for flagged IAM users and S3 buckets: `iam:ListUserTags`,
-`s3:GetBucketTagging`. Without them those cells show "–"; nothing is skipped.
+Optional, only to show the owner of flagged IAM users and S3 buckets: `iam:ListUserTags`, `s3:GetBucketTagging`.
+Without them the owner is left out; nothing is skipped.
 
 `iam:GenerateCredentialReport` only builds IAM's credential report (a CSV of users and their credential
 status); it doesn't change any user or credential.
 
-## Profiles, regions, roles and SSO
-
-- **Profile:** if you have more than one AWS profile, hanuman asks which one to use. Set `AWS_PROFILE` to skip
-  the question. With no profiles, it uses the default credential chain (environment variables, instance role).
-- **Region:** hanuman asks which region to scan, with the profile's region as the default (press Enter to keep
-  it). One region per run; run it again for another region or account.
-- **Remembered:** the last profile, and the last region used with each profile, become the defaults next time, so
-  a repeat run is just Enter twice. Stored in `~/.local/state/hanuman/last.json` (or `$XDG_STATE_HOME`); names only,
-  no credentials.
-- **SSO:** run `aws sso login --profile <name>` first, then pick that profile.
-- **Assuming a role:** add a role profile to `~/.aws/config` and pick it:
-
-  ```ini
-  [profile prod-audit]
-  role_arn = arn:aws:iam::123456789012:role/Auditor
-  source_profile = default
-  # mfa_serial = arn:aws:iam::111111111111:mfa/me   (if the role requires MFA)
-  ```
-
-The report is saved in the current directory as `hanuman-report-<account>-<region>-<time>.html`.
-
-## Filter by name
-
-Check only some resources, e.g. everything belonging to one service or environment:
-
-```bash
-hanuman --match 'prod-*'                       # glob: * ? [abc]
-hanuman --match 'prod-*' --match '*-payments'  # repeat for more patterns (any can match)
-```
-
-- A pattern is matched against the resource's name or id (bucket, user, `sg-...`, `i-...`, DB id). For EC2
-  and RDS resources it is also matched against the `Name` tag. Case is ignored.
-- The 6 account-level checks (root user, S3 account Block Public Access, CloudTrail, GuardDuty) are skipped
-  with `--match` and shown as "Not run".
-- A check where nothing matched shows "No match", not "Passed". If nothing matched at all, the report says so,
-  which usually means a typo in the pattern.
-
 ## Configuration (optional)
 
-hanuman works with no configuration. To change its behaviour, create a policy file:
-
-```sh
-hanuman --copy-config     # writes ./hanuman.toml, every option listed and commented out
-```
-
-Uncomment and edit only what you want to change; everything else keeps the built-in defaults
-([`src/hanuman/default.toml`](https://github.com/shivtej1505/hanuman/blob/main/src/hanuman/default.toml)). For example:
+hanuman works with no configuration. To change its behaviour, run `hanuman --copy-config` and edit the
+`hanuman.toml` it writes. Keep only what you want to change; the rest uses the
+[built-in defaults](https://github.com/shivtej1505/hanuman/blob/main/src/hanuman/default.toml):
 
 ```toml
 [checks.iam-old-access-keys]
@@ -144,17 +124,12 @@ severity = "Critical"              # raise the severity
 
 [checks.s3-public-buckets]
 allow = ["my-website-bucket"]      # intentionally public: reported as "accepted", not failed
+
+[report]
+owner_tags = ["owner", "team"]     # tags that name a resource's owner
 ```
 
-- hanuman reads `./hanuman.toml` if it exists, or the file given with `--config path/to/file.toml`.
-- Every check has `enabled`, `severity` and `allow`; some have extra settings (`max_age_days`, `ports`).
-- `[report] owner_tags` sets which tags fill the Owner column (default: `owner`, `team`, `created-by`, `createdby`,
-  first match, any case); `iac_tags` marks IaC-managed resources (default: `managed-by`, `managedby`;
-  CloudFormation stacks are detected automatically).
-- Typos fail loudly: an unknown check id, setting or value stops the run with an error instead of being ignored.
-- `allow` matches resource ids, which are mostly unique across accounts. IAM user and RDS names can repeat, so
-  if you scan several accounts, keep one folder (and one `hanuman.toml`) per account.
-- New checks in future versions are picked up automatically; your file only holds your changes.
+IAM user and RDS names can repeat across accounts, so keep one folder and `hanuman.toml` per account.
 
 ## Custom checks (no fork needed)
 
@@ -202,7 +177,7 @@ CHECKS = [
 - Severity, settings and exceptions of custom checks are changed in `hanuman.toml` like any other check, e.g.
   `[checks.ec2-unencrypted-volumes]`.
 - Custom checks are code that runs with your AWS credentials, so hanuman lists the files and asks before loading them.
-  Only say yes to files you trust.
+  Only say yes to files you trust. Without a terminal it can't ask, so they are skipped with a warning.
 - Clients from `ctx.client(...)` only allow `Get*`, `List*` and `Describe*` calls (and `GenerateCredentialReport`).
   This catches mistakes; it is not a sandbox.
 - Checks run in parallel threads. For one call per resource, use `ctx.map(fn, items)`; to share a result between

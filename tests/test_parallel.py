@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 
@@ -14,7 +15,8 @@ def make_check(name, run):
                  probe=lambda ctx: None, run=run)
 
 
-def test_checks_overlap_and_keep_order(ctx, capsys):
+def test_checks_overlap_and_keep_order(ctx, capsys, monkeypatch):
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)  # progress is only shown in a terminal
     barrier = threading.Barrier(3, timeout=10)  # only passes when all three run at the same time
 
     def run(delay):
@@ -26,7 +28,7 @@ def test_checks_overlap_and_keep_order(ctx, capsys):
 
     results = cli.run_checks(ctx, [make_check("a", run(0.1)), make_check("b", run(0)), make_check("c", run(0))])
     assert [r.check.id for r in results] == ["a", "b", "c"] and {r.status for r in results} == {"passed"}
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert out.index("[ 1/3] a ... ok") < out.index("[ 2/3] b ... ok") < out.index("[ 3/3] c ... ok")
 
 

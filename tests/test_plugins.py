@@ -112,6 +112,7 @@ def test_report_marks_custom_checks(folder, ctx):
 @pytest.fixture
 def scan(folder, ctx, monkeypatch):
     """Run the whole CLI against moto; returns (exit code, results by check id, context)."""
+    monkeypatch.setattr(cli, "is_interactive", lambda: True)
     monkeypatch.setattr(cli, "pick_profile", lambda: None)
     monkeypatch.setattr(cli, "pick_region", lambda session, profile=None: REGION)
     monkeypatch.setattr(cli, "open_in_browser", lambda path: None)
@@ -122,7 +123,7 @@ def scan(folder, ctx, monkeypatch):
         monkeypatch.setattr("builtins.input", lambda prompt: answer)
         captured = {}
         monkeypatch.setattr(cli, "render", lambda ctx, arn, results: captured.update(ctx=ctx, results=results) or "")
-        code = cli.main([])
+        code = cli.main(["--output", "html"])
         return code, {r.check.id: r for r in captured.get("results", [])}, captured.get("ctx")
 
     return run

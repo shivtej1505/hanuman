@@ -13,7 +13,25 @@ from hanuman import __version__, config, plugins
 from hanuman.checks import ALL_CHECKS
 from hanuman.checks.base import ACCOUNT_UNITS, SEVERITIES, Result, check_output, error_code, is_access_denied
 from hanuman.report import render
-from hanuman.session import WORKERS, Context, pick_profile, pick_region, save_last
+from hanuman.session import (
+    WORKERS,
+    Context,
+    SelectionError,
+    check_region,
+    default_profile,
+    default_region,
+    is_interactive,
+    pick_profile,
+    pick_region,
+    save_last,
+)
+from hanuman.text_report import render_text
+
+
+def progress(message="", end="\n"):
+    """Status messages for a person watching; stdout is only for the report."""
+    if sys.stderr.isatty():
+        print(message, end=end, file=sys.stderr, flush=True)
 
 
 def probe_checks(ctx, checks):
@@ -58,15 +76,15 @@ def _outcome_text(result):
 
 
 def run_checks(ctx, checks):
-    """Run the checks in parallel; print and return their results in the order given."""
+    """Run the checks in parallel; show progress and return their results in the order given."""
     results = []
     pool = ThreadPoolExecutor(WORKERS)
     try:
         futures = [pool.submit(run_check, ctx, check) for check in checks]
         for i, (check, future) in enumerate(zip(checks, futures), 1):
-            print(f"  [{i:>2}/{len(checks)}] {check.title} ... ", end="", flush=True)
+            progress(f"  [{i:>2}/{len(checks)}] {check.title} ... ", end="")
             results.append(future.result())
-            print(_outcome_text(results[-1]))
+            progress(_outcome_text(results[-1]))
     except BaseException:  # Ctrl-C: stop the per-resource loops too, instead of waiting for them
         ctx.cancelled.set()
         raise
@@ -89,10 +107,27 @@ def open_in_browser(path):
         pass
 
 
-def scan(config_path=None, match=None):
+def use_color():
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+
+
+def write_html(ctx, identity_arn, results):
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = Path(f"hanuman-report-{ctx.account_id}-{ctx.region}-{stamp}.html").resolve()
+    path.write_text(render(ctx, identity_arn, results), encoding="utf-8")
+
+    findings = [(r.check.severity, f) for r in results for f in r.findings]
+    counts = ", ".join(f"{sum(1 for s, _ in findings if s == sev)} {sev.lower()}" for sev in SEVERITIES)
+    print(f"{len(findings)} finding(s): {counts}")
+    print(f"Report: {path.as_uri()}")
+    open_in_browser(path)
+
+
+def scan(config_path=None, match=None, output="text", profile=None, region=None):
+    interactive = is_interactive()
     try:
         custom_files = plugins.find()
-        load_custom = bool(custom_files) and plugins.confirm(custom_files)
+        load_custom = bool(custom_files) and interactive and plugins.confirm(custom_files)
         custom_checks = plugins.load(custom_files) if load_custom else []
     except plugins.PluginError as err:
         print(f"Custom checks error: {err}", file=sys.stderr)
@@ -116,62 +151,69 @@ def scan(config_path=None, match=None):
             return 2
     policy_label = f"{policy.file} ({config.summarize(policy)})" if policy.file else "built-in defaults"
 
-    profile = pick_profile()
-    session = boto3.Session(profile_name=profile)
-    region = pick_region(session, profile)
+    try:
+        profile = profile or (pick_profile() if interactive else default_profile())
+        session = boto3.Session(profile_name=profile)
+        if region:
+            check_region(session, region)
+        else:
+            region = pick_region(session, profile) if interactive else default_region(session)
+    except SelectionError as err:
+        print(err, file=sys.stderr)
+        return 2
     try:
         identity = session.client("sts", region_name=region).get_caller_identity()
     except (ClientError, BotoCoreError) as err:
         print(f"\nCould not authenticate with profile '{profile or 'default'}': {err}", file=sys.stderr)
         print("If this is an SSO profile, run: aws sso login --profile <profile>", file=sys.stderr)
         return 1
-    save_last(profile, region)  # only after authentication works, so a bad choice isn't remembered
+    if interactive:  # an unattended run must not change the defaults offered to a person
+        save_last(profile, region)  # only after authentication works, so a bad choice isn't remembered
 
     ctx = Context(session, region, identity["Account"], profile)
     ctx.policy = policy_label
     ctx.report_settings = policy.report
     ctx.match = match or []
-    print(f"\nProfile:  {profile or '(default credentials)'}")
-    print(f"Account:  {ctx.account_id}")
-    print(f"Identity: {identity['Arn']}")
-    print(f"Region:   {region}")
-    print(f"Policy:   {policy_label}")
+    progress(f"\nProfile:  {profile or '(default credentials)'}")
+    progress(f"Account:  {ctx.account_id}")
+    progress(f"Identity: {identity['Arn']}")
+    progress(f"Region:   {region}")
+    progress(f"Policy:   {policy_label}")
     if custom_checks:
-        print(f"Custom:   {len(custom_checks)} check(s) from {', '.join(str(f) for f in custom_files)}")
+        progress(f"Custom:   {len(custom_checks)} check(s) from {', '.join(str(f) for f in custom_files)}")
+    if custom_files and not interactive:
+        ctx.warn("Custom checks were not loaded: hanuman asks before loading them, which needs a terminal.")
     for warning in policy.warnings:
-        print(f"Warning:  {warning}")
+        progress(f"Warning:  {warning}")
         ctx.warn(warning)
     if match:
-        print(f"Filter:   {', '.join(match)} ({len(out_of_scope)} account-level checks not run)")
-    print()
+        progress(f"Filter:   {', '.join(match)} ({len(out_of_scope)} account-level checks not run)")
+    progress()
 
-    print("Checking permissions ...")
+    progress("Checking permissions ...")
     runnable, skipped = probe_checks(ctx, enabled)
     if skipped:
-        print(f"{len(skipped)} check(s) will be skipped, continuing with {len(runnable)}:")
+        progress(f"{len(skipped)} check(s) will be skipped, continuing with {len(runnable)}:")
         for result in skipped:
-            print(f"  - {result.check.title} ({result.message})")
+            progress(f"  - {result.check.title} ({result.message})")
     if not runnable:
+        for result in skipped:
+            print(f"{result.check.title}: {result.message}", file=sys.stderr)
         print("\nNo checks can run with these credentials. Try another profile.", file=sys.stderr)
         return 1
 
-    print("\nRunning checks ...")
+    progress("\nRunning checks ...")
     results = run_checks(ctx, runnable) + skipped + disabled + out_of_scope
     if match and not any(r.status in ("passed", "failed") for r in results):
         message = f"No resources matched {', '.join(repr(m) for m in match)}. Check the pattern"
         message += f"; the {len(out_of_scope)} account-level checks were not run." if out_of_scope else "."
         ctx.warn(message)
-        print(f"\n{message}")
+    progress()
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = Path(f"hanuman-report-{ctx.account_id}-{region}-{stamp}.html").resolve()
-    path.write_text(render(ctx, identity["Arn"], results), encoding="utf-8")
-
-    findings = [(r.check.severity, f) for r in results for f in r.findings]
-    counts = ", ".join(f"{sum(1 for s, _ in findings if s == sev)} {sev.lower()}" for sev in SEVERITIES)
-    print(f"\n{len(findings)} finding(s): {counts}")
-    print(f"Report: {path.as_uri()}")
-    open_in_browser(path)
+    if output == "html":
+        write_html(ctx, identity["Arn"], results)
+    else:
+        print(render_text(ctx, results, color=use_color()))
     return 0
 
 
@@ -179,7 +221,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="hanuman",
         description="Read-only scan of one AWS account and region for common security issues. "
-        "Writes an HTML report with suggested fixes to the current directory.",
+        "Prints the failed checks; it never changes anything in AWS. "
+        "Without a terminal (agents, CI) it asks nothing: pass --profile and --region.",
     )
     parser.add_argument("--version", action="version", version=f"hanuman {__version__}")
     parser.add_argument(
@@ -197,6 +240,15 @@ def main(argv=None):
         help="only check resources whose name, id or Name tag matches this glob (e.g. 'prod-*'); "
         "case is ignored; repeat for more patterns. Account-level checks are not run",
     )
+    parser.add_argument(
+        "--output",
+        choices=["text", "html"],
+        default="text",
+        help="text: print the failed checks (default); html: write a report with suggested fixes to the current "
+        "directory and open it",
+    )
+    parser.add_argument("--profile", metavar="NAME", help="AWS profile to use, instead of AWS_PROFILE or being asked")
+    parser.add_argument("--region", metavar="REGION", help="AWS region to scan, instead of being asked")
     args = parser.parse_args(argv)
     if args.copy_config:
         try:
@@ -208,7 +260,12 @@ def main(argv=None):
         print("Uncomment and edit the settings you want to change; the rest keep their built-in defaults.")
         return 0
     try:
-        return scan(args.config, args.match)
+        code = scan(args.config, args.match, args.output, args.profile, args.region)
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:  # e.g. `hanuman | head`: the reader has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
     except KeyboardInterrupt:
         print("\nCancelled.", file=sys.stderr)
         return 130

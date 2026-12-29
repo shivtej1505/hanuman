@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "hanuman-cli"
 dynamic = ["version"]
-description = "Read-only AWS security scanner: one command, an HTML health report with suggested fixes."
+description = "Ultra-fast, read-only AWS security scanner: one command, failed checks right in your terminal."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "shivtej1505" }]
